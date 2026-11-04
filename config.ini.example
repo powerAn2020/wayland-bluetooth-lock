@@ -5,38 +5,13 @@ target_mac = 00:00:00:00:00:00
 away_timeout_seconds = 25
 # 锁屏前预警提示时间（秒，建议 3~5）
 pre_lock_warning_seconds = 5
-# 近场解锁允许的最大距离信号衰减阈值 (dBm，建议 -85 ~ -55)
-unlock_rssi_threshold = -80
 
 [policy]
 # 蓝牙绝对最高优先级（离席即锁，不因键鼠活动推迟锁屏）
 bluetooth_priority_lock = true
 # 观影/会议防打扰（默认 false：严格安防，离开时即使播放视频也按期锁屏）
 respect_inhibit = false
-# 2.0 可信环境免密解锁总开关（安全考量：默认关闭，需用户显式配置并启用）
-enable_trusted_unlock = false
 
 [advanced]
 # 解锁后初次检测等待期（秒，用于判定是否进入手动解锁豁免态）
 unlock_grace_period_seconds = 6
-# 唤醒屏幕后防脏状态重验等待时间 (秒)
-wake_recheck_seconds = 3
-
-# === 2.0 可信环境配置示例（支持配置多个环境） ===
-[trusted_env_office]
-name = 公司工位
-enabled = true
-ssid = Company_Office_5G
-bssid = 12:34:56:78:9A:BC
-# 可选掩码：0 为完全精确匹配，24 为匹配前 3 字节（支持企业多 AP 漫游）
-bssid_mask = 24
-# 可选网关 MAC 地址校验（ARP 防热点伪造校验，留空则不校验）
-gateway_mac = 
-
-[trusted_env_home]
-name = 家中网络
-enabled = true
-ssid = MyHome_5G
-bssid = 98:76:54:32:10:FE
-bssid_mask = 0
-gateway_mac = 
