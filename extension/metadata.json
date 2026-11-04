@@ -1,8 +1,8 @@
 {
   "name": "蓝牙动态锁",
-  "description": "基于低功耗蓝牙的离开锁屏状态指示器与快捷控制",
+  "description": "基于低功耗蓝牙与可信环境的离开锁屏与交互免密解锁",
   "uuid": "dynamic-lock@zorin.org",
   "shell-version": ["45", "46", "47"],
   "url": "https://github.com",
-  "version": 1
+  "version": 2
 }
