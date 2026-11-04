@@ -104,7 +104,7 @@ class MainWindow(Adw.PreferencesWindow):
         page.set_icon_name("security-high-symbolic")
 
         # 1. 服务状态卡片
-        status_group = Adw.PreferencesGroup(title="服务运行状态", description="后台 C++ 原生守护进程状态监控")
+        status_group = Adw.PreferencesGroup(title="服务运行状态", description="守护进程状态监控")
         self.status_row = Adw.ActionRow(title="守护进程状态")
         self.update_status_display()
 
@@ -363,7 +363,7 @@ class MainWindow(Adw.PreferencesWindow):
         if status is None:
             status = get_service_status()
         if status == "active":
-            self.status_row.set_subtitle("🟢 服务正在后台静默守护 (C++ 原生模式, 内存 < 2.5M)")
+            self.status_row.set_subtitle("🟢 服务正在运行 (极低功耗静默守护)")
         elif status == "inactive":
             self.status_row.set_subtitle("⚪ 服务已停止运行")
         elif status == "failed":
@@ -379,6 +379,12 @@ class MainWindow(Adw.PreferencesWindow):
 
         def worker():
             subprocess.run(["systemctl", "--user", "restart", SERVICE_NAME], timeout=8, capture_output=True)
+            import time
+            for _ in range(10):
+                time.sleep(0.1)
+                st = get_service_status()
+                if st == "active":
+                    return st
             return get_service_status()
 
         def on_done(status, err):
@@ -401,7 +407,14 @@ class MainWindow(Adw.PreferencesWindow):
         def worker():
             status = get_service_status()
             action = "stop" if status == "active" else "start"
+            target_status = "inactive" if action == "stop" else "active"
             subprocess.run(["systemctl", "--user", action, SERVICE_NAME], timeout=8, capture_output=True)
+            import time
+            for _ in range(10):
+                time.sleep(0.1)
+                st = get_service_status()
+                if st == target_status:
+                    return st, action
             return get_service_status(), action
 
         def on_done(res, err):
@@ -450,7 +463,7 @@ class MainWindow(Adw.PreferencesWindow):
         except Exception:
             pass
 
-        self.show_toast("配置已保存！C++ 守护进程已自动热重载新参数。")
+        self.show_toast("配置已保存！守护进程已自动热重载新参数。")
 
     def show_toast(self, message):
         toast = Adw.Toast(title=message, timeout=3)
