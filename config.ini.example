@@ -5,8 +5,8 @@ target_mac = 00:00:00:00:00:00
 away_timeout_seconds = 25
 # 锁屏前预警提示时间（秒，建议 3~5）
 pre_lock_warning_seconds = 5
-# 近场解锁允许的最大距离信号衰减阈值 (dBm，建议 -68 ~ -55)
-unlock_rssi_threshold = -68
+# 近场解锁允许的最大距离信号衰减阈值 (dBm，建议 -85 ~ -55)
+unlock_rssi_threshold = -80
 
 [policy]
 # 蓝牙绝对最高优先级（离席即锁，不因键鼠活动推迟锁屏）

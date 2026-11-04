@@ -47,7 +47,7 @@ struct Config {
     std::string target_mac = "";
     int away_timeout_sec = 25;
     int pre_lock_warning_sec = 5;
-    int unlock_rssi_threshold = -68; // 2.0 近场解锁允许的最大距离信号衰减阈值 (dBm)
+    int unlock_rssi_threshold = -80; // 2.0 近场解锁允许的最大距离信号衰减阈值 (dBm)
     bool bluetooth_priority_lock = true;
     bool respect_inhibit = false;
     bool enable_trusted_unlock = false; // 2.0 默认关闭，需用户显式配置并启用
@@ -100,6 +100,7 @@ public:
         m_loop = g_main_loop_new(nullptr, FALSE);
         m_last_wake_time = std::chrono::steady_clock::now();
         m_last_wifi_check_time = std::chrono::steady_clock::now();
+        m_last_near_time = std::chrono::steady_clock::time_point::min();
     }
 
     ~BluetoothLockDaemon() {
@@ -517,6 +518,7 @@ private:
     std::chrono::steady_clock::time_point m_unlock_time;
     std::chrono::steady_clock::time_point m_last_wake_time;
     std::chrono::steady_clock::time_point m_last_wifi_check_time;
+    std::chrono::steady_clock::time_point m_last_near_time;
 
     bool m_is_discovering = false;
     std::string m_target_path_suffix;
@@ -640,10 +642,11 @@ private:
             // 1. 唤醒冷态重验等待期 (防合盖休眠唤醒脏状态盗刷)
             auto elapsed_wake = std::chrono::duration_cast<std::chrono::seconds>(now - m_last_wake_time).count();
             if (elapsed_wake >= m_config.wake_recheck_seconds) {
-                // 2. 蓝牙在场与近场 RSSI 阈值判定
+                // 2. 蓝牙在场与近场 RSSI 阈值判定 (带 5 秒防抖保持期，消除无线多径衰落抖动)
                 auto elapsed_seen = std::chrono::duration_cast<std::chrono::seconds>(now - m_last_seen_time).count();
                 if (elapsed_seen <= m_config.away_timeout_sec) {
-                    if (m_rssi != 0 && m_rssi >= m_config.unlock_rssi_threshold) {
+                    auto elapsed_near = std::chrono::duration_cast<std::chrono::seconds>(now - m_last_near_time).count();
+                    if (elapsed_near <= 5) {
                         can_unlock = true;
                     }
                 }
@@ -1119,8 +1122,18 @@ private:
 
             int16_t rssi = 0;
             if (g_variant_lookup(changed_props, "RSSI", "n", &rssi)) {
-                m_rssi = rssi;
-                notify_property_changed("Rssi", g_variant_new_int16(rssi));
+                // EMA 平滑滤波防信道抖动 (0.6 * 旧值 + 0.4 * 新值)
+                if (m_rssi == 0) {
+                    m_rssi = rssi;
+                } else {
+                    m_rssi = static_cast<int16_t>(m_rssi * 0.6f + rssi * 0.4f);
+                }
+                notify_property_changed("Rssi", g_variant_new_int16(m_rssi));
+
+                // 若当前平滑 RSSI 或瞬时 RSSI 达到近场阈值，刷新近场时间戳
+                if (m_rssi >= m_config.unlock_rssi_threshold || rssi >= m_config.unlock_rssi_threshold) {
+                    m_last_near_time = std::chrono::steady_clock::now();
+                }
             }
 
             if (m_state == DaemonState::PRE_LOCK_WARNING) {
@@ -1170,6 +1183,7 @@ private:
             std::cout << "[POWER] System preparing for sleep; resetting unlock states." << std::endl;
             m_can_unlock = false;
             m_rssi = 0;
+            m_last_near_time = std::chrono::steady_clock::time_point::min();
             notify_property_changed("CanUnlock", g_variant_new_boolean(false));
             stop_discovery();
         } else {
@@ -1177,6 +1191,7 @@ private:
             std::cout << "[POWER] System resumed from sleep; initiating " 
                       << m_config.wake_recheck_seconds << "s handshake verification window." << std::endl;
             m_last_wake_time = std::chrono::steady_clock::now();
+            m_last_near_time = std::chrono::steady_clock::time_point::min();
             m_can_unlock = false;
             m_rssi = 0;
             notify_property_changed("CanUnlock", g_variant_new_boolean(false));

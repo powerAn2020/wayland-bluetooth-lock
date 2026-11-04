@@ -334,10 +334,10 @@ class MainWindow(Adw.PreferencesWindow):
         self.warn_spin.set_value(warn_val)
         policy_group.add(self.warn_spin)
 
-        rssi_thresh_val = self.config.getint("bluetooth", "unlock_rssi_threshold", fallback=-68)
-        self.rssi_thresh_spin = Adw.SpinRow.new_with_range(-85, -45, 1)
+        rssi_thresh_val = self.config.getint("bluetooth", "unlock_rssi_threshold", fallback=-80)
+        self.rssi_thresh_spin = Adw.SpinRow.new_with_range(-95, -45, 1)
         self.rssi_thresh_spin.set_title("近场解锁信号阈值 (dBm)")
-        self.rssi_thresh_spin.set_subtitle("近场判定最小信号强度 (建议 -68 ~ -55，数值越大要求距离越近)")
+        self.rssi_thresh_spin.set_subtitle("近场判定最小信号强度 (建议 -85 ~ -60，数值越大要求距离越近)")
         self.rssi_thresh_spin.set_value(rssi_thresh_val)
         policy_group.add(self.rssi_thresh_spin)
 
@@ -465,7 +465,7 @@ class MainWindow(Adw.PreferencesWindow):
         if os.path.exists(target):
             self.config.read(target, encoding="utf-8")
         else:
-            self.config["bluetooth"] = {"target_mac": "", "away_timeout_seconds": "25", "pre_lock_warning_seconds": "5", "unlock_rssi_threshold": "-68"}
+            self.config["bluetooth"] = {"target_mac": "", "away_timeout_seconds": "25", "pre_lock_warning_seconds": "5", "unlock_rssi_threshold": "-80"}
             self.config["policy"] = {"bluetooth_priority_lock": "true", "respect_inhibit": "false", "enable_trusted_unlock": "false"}
             self.config["advanced"] = {"unlock_grace_period_seconds": "6", "wake_recheck_seconds": "3"}
 
@@ -654,7 +654,7 @@ class MainWindow(Adw.PreferencesWindow):
         if status is None:
             status = get_service_status()
         if status == "active":
-            self.status_row.set_subtitle("🟢 服务正在运行 (极低能耗守护)")
+            self.status_row.set_subtitle("🟢 服务正在运行")
         elif status == "inactive":
             self.status_row.set_subtitle("⚪ 服务已停止运行")
         elif status == "failed":

@@ -54,19 +54,25 @@ const DynamicLockProxy = Gio.DBusProxy.makeProxyWrapper(DynamicLockInterface);
 class LockScreenUnlockManager {
     constructor(extension) {
         this._extension = extension;
-        this._badge = null;
-        this._badgeLabel = null;
+        this._clockBadge = null;
+        this._clockBadgeLabel = null;
+        this._promptBadge = null;
+        this._promptBadgeLabel = null;
         this._stageEventId = 0;
-        this._lockedChangedId = 0;
+        this._screenShieldSignalIds = [];
+        this._retryTimerId = 0;
+        this._dialogDestroyId = 0;
+        this._promptBoxNotifyId = 0;
+        this._currentDialog = null;
 
-        // 监听锁屏状态变化
+        // 监听锁屏全生命周期事件
         if (Main.screenShield) {
-            this._lockedChangedId = Main.screenShield.connect('locked-changed', () => {
-                if (Main.screenShield.locked) {
-                    this._ensureBadge();
-                } else {
-                    this._cleanupBadge();
-                }
+            const signals = ['locked-changed', 'active-changed', 'lock-screen-shown', 'wake-up-screen'];
+            signals.forEach(sig => {
+                let id = Main.screenShield.connect(sig, () => {
+                    this._syncBadges();
+                });
+                this._screenShieldSignalIds.push(id);
             });
         }
 
@@ -74,6 +80,11 @@ class LockScreenUnlockManager {
         this._stageEventId = global.stage.connect('captured-event', (stage, event) => {
             return this._handleCapturedEvent(event);
         });
+
+        // 若当前已经处于锁屏状态，立即同步徽标
+        if (Main.screenShield && Main.screenShield.locked) {
+            this._syncBadges();
+        }
     }
 
     get _proxy() {
@@ -101,9 +112,11 @@ class LockScreenUnlockManager {
         if (symbol === Clutter.KEY_Return || symbol === Clutter.KEY_KP_Enter) {
             if (this.canUnlock) {
                 // 若用户已在密码输入框中手动键入了字符，放行让 PAM 验证
-                const entryText = Main.screenShield._dialog?._authPrompt?._entry?.get_text?.() || 
-                                  Main.screenShield._dialog?._authPrompt?._entry?.text || '';
+                const authPrompt = Main.screenShield._dialog?._authPrompt;
+                const entry = authPrompt?._entry || authPrompt?._passwordEntry;
+                const entryText = entry?.get_text?.() || entry?.text || '';
                 if (entryText && entryText.trim().length > 0) {
+                    console.log('[DynamicLock] Password entry has text; propagating Enter to PAM.');
                     return Clutter.EVENT_PROPAGATE;
                 }
 
@@ -117,91 +130,202 @@ class LockScreenUnlockManager {
     }
 
     performUnlock() {
+        if (!Main.screenShield || !Main.screenShield.locked)
+            return;
+
+        console.log('[DynamicLock] Performing trusted unlock via screenShield.deactivate(true)...');
         try {
-            // 300ms 超时看门狗，绝不阻塞原生密码界面
-            let watchdog = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
-                console.warn('[DynamicLock] Unlock watchdog: screenShield took > 300ms');
+            // 400ms 看门狗兜底，防止极端异常下未能唤退锁屏
+            let watchdog = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+                if (Main.screenShield && Main.screenShield.locked) {
+                    console.warn('[DynamicLock] Unlock watchdog: fallback deactivate(false)');
+                    try {
+                        Main.screenShield.deactivate(false);
+                    } catch (e) {
+                        console.error('[DynamicLock] Fallback deactivate error:', e);
+                    }
+                }
                 return GLib.SOURCE_REMOVE;
             });
 
-            if (Main.screenShield._dialog && Main.screenShield._dialog._authPrompt) {
-                try {
-                    Main.screenShield._dialog._authPrompt.cancel();
-                } catch (e) {
-                    // ignore
-                }
-            }
-
             Main.screenShield.deactivate(true);
-            GLib.source_remove(watchdog);
         } catch (e) {
             console.error('[DynamicLock] Failed to deactivate screenShield:', e);
+            try {
+                Main.screenShield.deactivate(false);
+            } catch (e2) {
+                console.error('[DynamicLock] Fallback deactivate failed:', e2);
+            }
         }
     }
 
-    _ensureBadge() {
-        if (!Main.screenShield || !Main.screenShield.locked) return;
-        if (!Main.screenShield._dialog || !Main.screenShield._dialog._promptBox) return;
-
-        const promptBox = Main.screenShield._dialog._promptBox;
-        if (this._badge && this._badge.get_parent() === promptBox) {
-            this.updateBadge();
+    _syncBadges() {
+        if (!Main.screenShield || !Main.screenShield.locked) {
+            this._cleanupBadges();
             return;
         }
 
-        this._cleanupBadge();
-
-        this._badge = new St.Button({
-            style_class: 'dynamic-lock-badge',
-            reactive: true,
-            can_focus: false,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-
-        this._badgeLabel = new St.Label({
-            style_class: 'dynamic-lock-badge-label',
-            text: '🛡️ 蓝牙可信设备就绪 · 按 Enter 免密解锁',
-        });
-        this._badge.set_child(this._badgeLabel);
-
-        this._badge.connect('clicked', () => {
-            if (this.canUnlock) {
-                this.performUnlock();
+        const dialog = Main.screenShield._dialog;
+        if (!dialog) {
+            // 对话框可能正处于异步初始化阶段，短延时重试绑定
+            if (!this._retryTimerId) {
+                let attempts = 0;
+                this._retryTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+                    attempts++;
+                    if (!Main.screenShield || !Main.screenShield.locked) {
+                        this._retryTimerId = 0;
+                        return GLib.SOURCE_REMOVE;
+                    }
+                    if (Main.screenShield._dialog || attempts >= 20) {
+                        this._retryTimerId = 0;
+                        this._syncBadges();
+                        return GLib.SOURCE_REMOVE;
+                    }
+                    return GLib.SOURCE_CONTINUE;
+                });
             }
-        });
+            return;
+        }
 
-        promptBox.add_child(this._badge);
-        this.updateBadge();
+        if (this._retryTimerId) {
+            GLib.source_remove(this._retryTimerId);
+            this._retryTimerId = 0;
+        }
+
+        // 监听 dialog 的销毁与 promptBox 的可见性切换
+        if (this._currentDialog !== dialog) {
+            this._cleanupDialogConnections();
+            this._currentDialog = dialog;
+            this._dialogDestroyId = dialog.connect('destroy', () => {
+                this._cleanupBadges();
+            });
+            if (dialog._promptBox) {
+                this._promptBoxNotifyId = dialog._promptBox.connect('notify::visible', () => {
+                    this._syncBadges();
+                });
+            }
+        }
+
+        if (!this.canUnlock) {
+            if (this._clockBadge) this._clockBadge.hide();
+            if (this._promptBadge) this._promptBadge.hide();
+            return;
+        }
+
+        const env = this.activeTrustedEnv;
+        const envText = env ? ` (${env})` : '';
+        const badgeText = `🛡️ 蓝牙可信设备就绪${envText} · 按 Enter 免密解锁`;
+
+        // 1. 锁屏屏保时钟面徽标 (Clock Screen)
+        if (dialog._clock) {
+            if (!this._clockBadge || this._clockBadge.get_parent() !== dialog._clock) {
+                if (this._clockBadge) {
+                    try { this._clockBadge.destroy(); } catch (e) {}
+                }
+                this._clockBadge = new St.Button({
+                    style_class: 'dynamic-lock-badge',
+                    reactive: true,
+                    can_focus: false,
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                this._clockBadgeLabel = new St.Label({
+                    style_class: 'dynamic-lock-badge-label',
+                    text: badgeText,
+                });
+                this._clockBadge.set_child(this._clockBadgeLabel);
+                this._clockBadge.connect('clicked', () => {
+                    if (this.canUnlock) this.performUnlock();
+                });
+                dialog._clock.add_child(this._clockBadge);
+            } else if (this._clockBadgeLabel) {
+                this._clockBadgeLabel.text = badgeText;
+            }
+            this._clockBadge.show();
+
+            // 保持原生提示语常亮
+            if (dialog._clock._hint) {
+                dialog._clock._hint.opacity = 255;
+            }
+        }
+
+        // 2. 密码输入对话框面徽标 (Prompt Box)
+        if (dialog._promptBox) {
+            if (!this._promptBadge || this._promptBadge.get_parent() !== dialog._promptBox) {
+                if (this._promptBadge) {
+                    try { this._promptBadge.destroy(); } catch (e) {}
+                }
+                this._promptBadge = new St.Button({
+                    style_class: 'dynamic-lock-badge',
+                    reactive: true,
+                    can_focus: false,
+                    x_align: Clutter.ActorAlign.CENTER,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                this._promptBadgeLabel = new St.Label({
+                    style_class: 'dynamic-lock-badge-label',
+                    text: badgeText,
+                });
+                this._promptBadge.set_child(this._promptBadgeLabel);
+                this._promptBadge.connect('clicked', () => {
+                    if (this.canUnlock) this.performUnlock();
+                });
+                dialog._promptBox.add_child(this._promptBadge);
+            } else if (this._promptBadgeLabel) {
+                this._promptBadgeLabel.text = badgeText;
+            }
+            this._promptBadge.show();
+        }
+
+        // 3. 密码输入框内置占位提示 (Placeholder Hint)
+        if (dialog._authPrompt) {
+            const entry = dialog._authPrompt._entry || dialog._authPrompt._passwordEntry;
+            if (entry) {
+                try {
+                    entry.set_hint_text('🛡️ 按 Enter 免密解锁，或输入密码...');
+                } catch (e) {
+                    entry.hint_text = '🛡️ 按 Enter 免密解锁，或输入密码...';
+                }
+            }
+        }
     }
 
     updateBadge() {
-        if (!this._badge || !this._badgeLabel) {
-            if (Main.screenShield && Main.screenShield.locked) {
-                this._ensureBadge();
-            }
-            return;
-        }
+        this._syncBadges();
+    }
 
-        if (this.canUnlock && Main.screenShield && Main.screenShield.locked) {
-            const env = this.activeTrustedEnv;
-            const envText = env ? ` (${env})` : '';
-            this._badgeLabel.text = `🛡️ 蓝牙可信设备就绪${envText} · 按 Enter 免密解锁`;
-            this._badge.show();
-        } else {
-            this._badge.hide();
+    _cleanupDialogConnections() {
+        if (this._currentDialog) {
+            if (this._dialogDestroyId > 0) {
+                try { this._currentDialog.disconnect(this._dialogDestroyId); } catch (e) {}
+                this._dialogDestroyId = 0;
+            }
+            if (this._promptBoxNotifyId > 0 && this._currentDialog._promptBox) {
+                try { this._currentDialog._promptBox.disconnect(this._promptBoxNotifyId); } catch (e) {}
+                this._promptBoxNotifyId = 0;
+            }
+            this._currentDialog = null;
         }
     }
 
-    _cleanupBadge() {
-        if (this._badge) {
-            try {
-                this._badge.destroy();
-            } catch (e) {
-                // ignore
-            }
-            this._badge = null;
-            this._badgeLabel = null;
+    _cleanupBadges() {
+        if (this._retryTimerId > 0) {
+            GLib.source_remove(this._retryTimerId);
+            this._retryTimerId = 0;
+        }
+
+        this._cleanupDialogConnections();
+
+        if (this._clockBadge) {
+            try { this._clockBadge.destroy(); } catch (e) {}
+            this._clockBadge = null;
+            this._clockBadgeLabel = null;
+        }
+
+        if (this._promptBadge) {
+            try { this._promptBadge.destroy(); } catch (e) {}
+            this._promptBadge = null;
+            this._promptBadgeLabel = null;
         }
     }
 
@@ -210,13 +334,18 @@ class LockScreenUnlockManager {
             global.stage.disconnect(this._stageEventId);
             this._stageEventId = 0;
         }
-        if (this._lockedChangedId > 0 && Main.screenShield) {
-            Main.screenShield.disconnect(this._lockedChangedId);
-            this._lockedChangedId = 0;
+
+        if (this._screenShieldSignalIds.length > 0 && Main.screenShield) {
+            this._screenShieldSignalIds.forEach(id => {
+                try { Main.screenShield.disconnect(id); } catch (e) {}
+            });
+            this._screenShieldSignalIds = [];
         }
-        this._cleanupBadge();
+
+        this._cleanupBadges();
     }
 }
+
 
 /**
  * 顶栏菜单指示器组件
