@@ -248,23 +248,23 @@ class DynamicLockIndicator extends PanelMenu.Button {
     _buildMenu() {
         // 标题与状态区
         this._titleItem = new PopupMenu.PopupMenuItem('🛡️ 蓝牙动态锁', { reactive: false });
-        this._titleItem.label.add_css_class('dynamic-lock-title');
+        this._titleItem.label.add_style_class_name('dynamic-lock-title');
         this.menu.addMenuItem(this._titleItem);
 
         this._deviceItem = new PopupMenu.PopupMenuItem('📱 设备: 获取中...', { reactive: false });
-        this._deviceItem.label.add_css_class('dynamic-lock-dim');
+        this._deviceItem.label.add_style_class_name('dynamic-lock-dim');
         this.menu.addMenuItem(this._deviceItem);
 
         this._stateItem = new PopupMenu.PopupMenuItem('● 状态: 初始化中', { reactive: false });
         this.menu.addMenuItem(this._stateItem);
 
         this._signalItem = new PopupMenu.PopupMenuItem('📶 信号: -- dBm', { reactive: false });
-        this._signalItem.label.add_css_class('dynamic-lock-dim');
+        this._signalItem.label.add_style_class_name('dynamic-lock-dim');
         this.menu.addMenuItem(this._signalItem);
 
         // 2.0 新增：可信环境状态行
         this._envItem = new PopupMenu.PopupMenuItem('🌐 环境: 未就绪', { reactive: false });
-        this._envItem.label.add_css_class('dynamic-lock-dim');
+        this._envItem.label.add_style_class_name('dynamic-lock-dim');
         this.menu.addMenuItem(this._envItem);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
