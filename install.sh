@@ -35,14 +35,37 @@ else
     echo "  保留现有配置: $CONFIG_DIR/config.ini"
 fi
 
-echo "[4/6] 注册桌面启动图标与应用矢量图标..."
+echo "[4/6] 注册桌面启动图标与多尺寸应用图标..."
 mkdir -p "$DESKTOP_DIR"
-cp "$PROJECT_DIR/wayland-bluetooth-lock.desktop" "$DESKTOP_DIR/"
+rm -f "$DESKTOP_DIR/wayland-bluetooth-lock.desktop"
+cp "$PROJECT_DIR/com.zorin.WaylandBluetoothLockConfig.desktop" "$DESKTOP_DIR/"
 
 ICON_DIR="$HOME/.local/share/icons/hicolor"
 mkdir -p "$ICON_DIR/scalable/apps" "$ICON_DIR/symbolic/apps"
-cp "$PROJECT_DIR/icons/wayland-bluetooth-lock.svg" "$ICON_DIR/scalable/apps/"
-cp "$PROJECT_DIR/icons/wayland-bluetooth-lock-symbolic.svg" "$ICON_DIR/symbolic/apps/"
+cp "$PROJECT_DIR/icons/wayland-bluetooth-lock.svg" "$ICON_DIR/scalable/apps/wayland-bluetooth-lock.svg"
+cp "$PROJECT_DIR/icons/wayland-bluetooth-lock.svg" "$ICON_DIR/scalable/apps/com.zorin.WaylandBluetoothLockConfig.svg"
+cp "$PROJECT_DIR/icons/wayland-bluetooth-lock-symbolic.svg" "$ICON_DIR/symbolic/apps/wayland-bluetooth-lock-symbolic.svg"
+cp "$PROJECT_DIR/icons/wayland-bluetooth-lock-symbolic.svg" "$ICON_DIR/symbolic/apps/com.zorin.WaylandBluetoothLockConfig-symbolic.svg"
+
+# 自动渲染多尺寸光栅 PNG 图标，确保 GNOME Shell / 任务栏菜单即刻识别
+python3 -c "
+import os, gi
+gi.require_version('Rsvg', '2.0')
+from gi.repository import Rsvg
+import cairo
+svg_path = '$PROJECT_DIR/icons/wayland-bluetooth-lock.svg'
+handle = Rsvg.Handle.new_from_file(svg_path)
+for sz in [16, 24, 32, 48, 64, 128, 256, 512]:
+    dir_p = os.path.join('$ICON_DIR', f'{sz}x{sz}', 'apps')
+    os.makedirs(dir_p, exist_ok=True)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, sz, sz)
+    ctx = cairo.Context(surf)
+    ctx.scale(sz / 128.0, sz / 128.0)
+    handle.render_cairo(ctx)
+    surf.write_to_png(os.path.join(dir_p, 'wayland-bluetooth-lock.png'))
+    surf.write_to_png(os.path.join(dir_p, 'com.zorin.WaylandBluetoothLockConfig.png'))
+" 2>/dev/null || true
+
 if which gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$ICON_DIR" || true
 fi
@@ -50,6 +73,7 @@ fi
 if which update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DESKTOP_DIR" || true
 fi
+touch "$DESKTOP_DIR" "$DESKTOP_DIR"/* 2>/dev/null || true
 
 echo "[5/6] 配置并启动 systemd --user 服务..."
 mkdir -p "$SYSTEMD_USER_DIR"

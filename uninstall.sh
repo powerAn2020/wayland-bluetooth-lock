@@ -28,8 +28,15 @@ echo "[3/4] 清理可执行程序与桌面/系统图标..."
 rm -f "$BIN_DIR/wayland-bluetooth-lock"
 rm -f "$BIN_DIR/wayland-bluetooth-lock-config"
 rm -f "$DESKTOP_DIR/wayland-bluetooth-lock.desktop"
+rm -f "$DESKTOP_DIR/com.zorin.WaylandBluetoothLockConfig.desktop"
 rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/wayland-bluetooth-lock.svg"
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/com.zorin.WaylandBluetoothLockConfig.svg"
 rm -f "$HOME/.local/share/icons/hicolor/symbolic/apps/wayland-bluetooth-lock-symbolic.svg"
+rm -f "$HOME/.local/share/icons/hicolor/symbolic/apps/com.zorin.WaylandBluetoothLockConfig-symbolic.svg"
+for sz in 16 24 32 48 64 128 256 512; do
+    rm -f "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps/wayland-bluetooth-lock.png"
+    rm -f "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps/com.zorin.WaylandBluetoothLockConfig.png"
+done
 if which gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" || true
 fi

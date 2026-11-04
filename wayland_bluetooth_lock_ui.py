@@ -363,7 +363,7 @@ class MainWindow(Adw.PreferencesWindow):
         if status is None:
             status = get_service_status()
         if status == "active":
-            self.status_row.set_subtitle("🟢 服务正在运行 (极低功耗静默守护)")
+            self.status_row.set_subtitle("🟢 服务正在运行")
         elif status == "inactive":
             self.status_row.set_subtitle("⚪ 服务已停止运行")
         elif status == "failed":
@@ -483,6 +483,8 @@ class Application(Adw.Application):
 
 
 def main():
+    GLib.set_prgname("com.zorin.WaylandBluetoothLockConfig")
+    GLib.set_application_name("蓝牙动态锁设置")
     app = Application()
     return app.run(sys.argv)
 

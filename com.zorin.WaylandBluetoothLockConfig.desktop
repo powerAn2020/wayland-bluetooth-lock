@@ -11,3 +11,4 @@ Type=Application
 Categories=Settings;Utility;Security;
 Keywords=bluetooth;lock;wayland;dynamic;screen;
 StartupNotify=true
+StartupWMClass=com.zorin.WaylandBluetoothLockConfig
