@@ -642,11 +642,10 @@ private:
             // 1. 唤醒冷态重验等待期 (防合盖休眠唤醒脏状态盗刷)
             auto elapsed_wake = std::chrono::duration_cast<std::chrono::seconds>(now - m_last_wake_time).count();
             if (elapsed_wake >= m_config.wake_recheck_seconds) {
-                // 2. 蓝牙在场与近场 RSSI 阈值判定 (带 5 秒防抖保持期，消除无线多径衰落抖动)
+                // 2. 蓝牙在场与近场 RSSI 阈值判定 (在离席超时窗口内平滑保持)
                 auto elapsed_seen = std::chrono::duration_cast<std::chrono::seconds>(now - m_last_seen_time).count();
                 if (elapsed_seen <= m_config.away_timeout_sec) {
-                    auto elapsed_near = std::chrono::duration_cast<std::chrono::seconds>(now - m_last_near_time).count();
-                    if (elapsed_near <= 5) {
+                    if (m_rssi != 0 && m_rssi >= m_config.unlock_rssi_threshold) {
                         can_unlock = true;
                     }
                 }
@@ -757,6 +756,32 @@ private:
         } else {
             if (error) g_clear_error(&error);
             m_device_name = m_config.target_mac;
+        }
+
+        // 尝试从 BlueZ 缓存读取当前初始 RSSI
+        GVariant* rssi_res = g_dbus_connection_call_sync(
+            m_system_bus,
+            "org.bluez",
+            dev_path.c_str(),
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            g_variant_new("(ss)", "org.bluez.Device1", "RSSI"),
+            G_VARIANT_TYPE("(v)"),
+            G_DBUS_CALL_FLAGS_NONE,
+            500,
+            nullptr,
+            nullptr
+        );
+        if (rssi_res) {
+            GVariant* val = nullptr;
+            g_variant_get(rssi_res, "(v)", &val);
+            if (val) {
+                m_rssi = g_variant_get_int16(val);
+                g_variant_unref(val);
+                notify_property_changed("Rssi", g_variant_new_int16(m_rssi));
+                update_can_unlock();
+            }
+            g_variant_unref(rssi_res);
         }
     }
 
