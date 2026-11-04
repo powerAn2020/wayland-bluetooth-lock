@@ -24,10 +24,15 @@ if which gnome-extensions >/dev/null 2>&1; then
 fi
 rm -rf "$EXTENSION_TARGET_DIR"
 
-echo "[3/4] 清理可执行程序与桌面图标..."
+echo "[3/4] 清理可执行程序与桌面/系统图标..."
 rm -f "$BIN_DIR/wayland-bluetooth-lock"
 rm -f "$BIN_DIR/wayland-bluetooth-lock-config"
 rm -f "$DESKTOP_DIR/wayland-bluetooth-lock.desktop"
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/wayland-bluetooth-lock.svg"
+rm -f "$HOME/.local/share/icons/hicolor/symbolic/apps/wayland-bluetooth-lock-symbolic.svg"
+if which gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" || true
+fi
 if which update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DESKTOP_DIR" || true
 fi

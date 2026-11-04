@@ -93,6 +93,7 @@ class MainWindow(Adw.PreferencesWindow):
     def __init__(self, app):
         super().__init__(application=app, title="蓝牙动态锁设置")
         self.set_default_size(620, 720)
+        self.set_icon_name("wayland-bluetooth-lock")
 
         self.config = configparser.ConfigParser()
         self.load_config()

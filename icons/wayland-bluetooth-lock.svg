@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <!-- Shackle Gradient: Cyber Cyan to Deep Blue -->
+    <linearGradient id="shackleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+
+    <!-- Body Gradient: Vibrant Tech Blue to Deep Royal Indigo -->
+    <linearGradient id="bodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+
+    <!-- Subtle Inner Bevel / Highlight -->
+    <linearGradient id="highlightGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Dynamic Wave Gradient Left -->
+    <linearGradient id="waveLeftGrad" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.4"/>
+    </linearGradient>
+
+    <!-- Dynamic Wave Gradient Right -->
+    <linearGradient id="waveRightGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0.4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Ambient Drop Shadows -->
+  <rect x="30" y="52" width="68" height="60" rx="19" ry="19" fill="#0F172A" opacity="0.22"/>
+  <rect x="32" y="50" width="64" height="60" rx="17" ry="17" fill="#0F172A" opacity="0.15"/>
+
+  <!-- Dynamic Proximity Radar Waves (Left) -->
+  <path d="M 22 67 A 19 19 0 0 0 22 91" fill="none" stroke="url(#waveLeftGrad)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 13 58 A 30 30 0 0 0 13 100" fill="none" stroke="url(#waveLeftGrad)" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Dynamic Proximity Radar Waves (Right) -->
+  <path d="M 106 67 A 19 19 0 0 1 106 91" fill="none" stroke="url(#waveRightGrad)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 115 58 A 30 30 0 0 1 115 100" fill="none" stroke="url(#waveRightGrad)" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Lock Shackle -->
+  <path d="M 44 54 L 44 34 A 20 20 0 0 1 84 34 L 84 54" fill="none" stroke="url(#shackleGrad)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Lock Body -->
+  <rect x="29" y="47" width="70" height="61" rx="18" ry="18" fill="url(#bodyGrad)" stroke="#60A5FA" stroke-width="1.4" stroke-opacity="0.55"/>
+
+  <!-- Top Glass Sheen -->
+  <path d="M 31 59 C 31 52 36 48 45 48 L 83 48 C 92 48 97 52 97 59 C 97 54 92 50 83 50 L 45 50 C 36 50 31 54 31 59 Z" fill="url(#highlightGrad)"/>
+
+  <!-- Bluetooth Rune (Centered at x=64, y=77) -->
+  <g id="bluetooth-symbol">
+    <!-- Subtle Back Glow -->
+    <path d="M 64 57 L 64 97 M 64 57 L 76 68 L 52 86 M 52 68 L 76 86 L 64 97" 
+          fill="none" stroke="#38BDF8" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" opacity="0.35"/>
+    <!-- Crisp Foreground Rune -->
+    <path d="M 64 57 L 64 97 M 64 57 L 76 68 L 52 86 M 52 68 L 76 86 L 64 97" 
+          fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

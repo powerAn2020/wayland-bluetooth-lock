@@ -35,9 +35,18 @@ else
     echo "  保留现有配置: $CONFIG_DIR/config.ini"
 fi
 
-echo "[4/6] 注册桌面启动图标..."
+echo "[4/6] 注册桌面启动图标与应用矢量图标..."
 mkdir -p "$DESKTOP_DIR"
 cp "$PROJECT_DIR/wayland-bluetooth-lock.desktop" "$DESKTOP_DIR/"
+
+ICON_DIR="$HOME/.local/share/icons/hicolor"
+mkdir -p "$ICON_DIR/scalable/apps" "$ICON_DIR/symbolic/apps"
+cp "$PROJECT_DIR/icons/wayland-bluetooth-lock.svg" "$ICON_DIR/scalable/apps/"
+cp "$PROJECT_DIR/icons/wayland-bluetooth-lock-symbolic.svg" "$ICON_DIR/symbolic/apps/"
+if which gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$ICON_DIR" || true
+fi
+
 if which update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DESKTOP_DIR" || true
 fi
