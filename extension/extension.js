@@ -54,7 +54,7 @@ class DynamicLockIndicator extends PanelMenu.Button {
 
     _buildMenu() {
         // 标题与状态区
-        this._titleItem = new PopupMenu.PopupMenuItem('🛡️ 蓝牙动态人走锁定', { reactive: false });
+        this._titleItem = new PopupMenu.PopupMenuItem('🛡️ 蓝牙动态锁', { reactive: false });
         this._titleItem.label.add_css_class('dynamic-lock-title');
         this.menu.addMenuItem(this._titleItem);
 

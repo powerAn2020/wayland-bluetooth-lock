@@ -1,5 +1,6 @@
 #include <gio/gio.h>
 #include <glib.h>
+#include <glib-unix.h>
 #include <iostream>
 #include <string>
 #include <chrono>
@@ -153,7 +154,6 @@ public:
     }
 
     void quit() {
-        stop_discovery();
         if (m_loop && g_main_loop_is_running(m_loop)) {
             g_main_loop_quit(m_loop);
         }
@@ -785,15 +785,6 @@ private:
     }
 };
 
-static BluetoothLockDaemon* g_daemon = nullptr;
-
-void signal_handler(int sig) {
-    std::cout << "\n[INFO] Received signal " << sig << ", shutting down cleanly..." << std::endl;
-    if (g_daemon) {
-        g_daemon->quit();
-    }
-}
-
 int main(int argc, char* argv[]) {
     std::string config_path = "config.ini";
 
@@ -811,10 +802,18 @@ int main(int argc, char* argv[]) {
     }
 
     BluetoothLockDaemon daemon(config_path);
-    g_daemon = &daemon;
 
-    signal(SIGINT, signal_handler);
-    signal(SIGTERM, signal_handler);
+    auto on_unix_signal = [](gpointer user_data) -> gboolean {
+        auto* d = static_cast<BluetoothLockDaemon*>(user_data);
+        std::cout << "\n[INFO] Received termination signal, shutting down cleanly..." << std::endl;
+        if (d) {
+            d->quit();
+        }
+        return G_SOURCE_REMOVE;
+    };
+
+    g_unix_signal_add(SIGTERM, on_unix_signal, &daemon);
+    g_unix_signal_add(SIGINT, on_unix_signal, &daemon);
 
     if (!daemon.init()) {
         std::cerr << "[FATAL] Initialization failed." << std::endl;
@@ -822,6 +821,5 @@ int main(int argc, char* argv[]) {
     }
 
     daemon.run();
-    g_daemon = nullptr;
     return 0;
 }

@@ -6,6 +6,7 @@ Wayland 蓝牙动态锁配置工具 (GTK 4 + Libadwaita)
 
 import os
 import sys
+import threading
 import configparser
 import subprocess
 import gi
@@ -90,15 +91,12 @@ def get_service_status():
 
 class MainWindow(Adw.PreferencesWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="蓝牙动态人走锁定设置")
+        super().__init__(application=app, title="蓝牙动态锁设置")
         self.set_default_size(620, 720)
 
         self.config = configparser.ConfigParser()
         self.load_config()
 
-        # Toast Overlay
-        self.toast_overlay = Adw.ToastOverlay()
-        
         # 页面与分组
         page = Adw.PreferencesPage()
         page.set_title("基本设置")
@@ -281,14 +279,24 @@ class MainWindow(Adw.PreferencesWindow):
             self.config["policy"] = {"bluetooth_priority_lock": "true", "respect_inhibit": "false"}
             self.config["advanced"] = {"unlock_grace_period_seconds": "6"}
 
-    def refresh_devices_store(self):
-        """重新拉取设备并刷新下拉菜单列表"""
-        include_unpaired = self.unpaired_switch.get_active()
-        devices = get_bluetooth_devices(include_unpaired=include_unpaired, current_mac=self.cur_target)
+    def run_async(self, worker_func, on_done=None):
+        """在后台线程执行耗时任务，并在主线程回调更新 UI，避免界面卡死"""
+        def thread_target():
+            res = None
+            err = None
+            try:
+                res = worker_func()
+            except Exception as e:
+                err = e
+            if on_done:
+                GLib.idle_add(on_done, res, err)
 
+        t = threading.Thread(target=thread_target, daemon=True)
+        t.start()
+
+    def apply_devices_store(self, devices):
         self.device_store.remove_all()
         selected_idx = 0
-
         for i, dev in enumerate(devices):
             self.device_store.append(dev)
             if dev.mac.upper() == self.cur_target.upper():
@@ -296,6 +304,27 @@ class MainWindow(Adw.PreferencesWindow):
 
         self.device_combo.set_selected(selected_idx)
         self.update_combo_subtitle(selected_idx)
+
+    def refresh_devices_store(self, async_mode=False, on_done_cb=None):
+        """重新拉取设备并刷新下拉菜单列表"""
+        include_unpaired = self.unpaired_switch.get_active()
+        if not async_mode:
+            devices = get_bluetooth_devices(include_unpaired=include_unpaired, current_mac=self.cur_target)
+            self.apply_devices_store(devices)
+            if on_done_cb:
+                on_done_cb()
+            return
+
+        def worker():
+            return get_bluetooth_devices(include_unpaired=include_unpaired, current_mac=self.cur_target)
+
+        def on_done(devices, err):
+            if not err and devices is not None:
+                self.apply_devices_store(devices)
+            if on_done_cb:
+                on_done_cb()
+
+        self.run_async(worker, on_done)
 
     def update_combo_subtitle(self, idx):
         if idx < self.device_store.get_n_items():
@@ -318,15 +347,20 @@ class MainWindow(Adw.PreferencesWindow):
             self.cur_target = text
             self.device_combo.set_subtitle(f"MAC: {text}")
 
-    def on_refresh_devices_clicked(self, _):
-        self.refresh_devices_store()
-        self.show_toast("设备列表已更新")
+    def on_refresh_devices_clicked(self, btn):
+        btn.set_sensitive(False)
+        self.show_toast("正在检测蓝牙设备...")
+        def on_done():
+            btn.set_sensitive(True)
+            self.show_toast("设备列表已更新")
+        self.refresh_devices_store(async_mode=True, on_done_cb=on_done)
 
     def on_unpaired_switch_changed(self, switch, _):
-        self.refresh_devices_store()
+        self.refresh_devices_store(async_mode=True)
 
-    def update_status_display(self):
-        status = get_service_status()
+    def update_status_display(self, status=None):
+        if status is None:
+            status = get_service_status()
         if status == "active":
             self.status_row.set_subtitle("🟢 服务正在后台静默守护 (C++ 原生模式, 内存 < 2.5M)")
         elif status == "inactive":
@@ -337,16 +371,50 @@ class MainWindow(Adw.PreferencesWindow):
             self.status_row.set_subtitle(f"🟡 服务当前状态: {status}")
 
     def on_restart_service(self, _):
-        subprocess.run(["systemctl", "--user", "restart", SERVICE_NAME])
-        self.update_status_display()
-        self.show_toast("服务已成功重启！")
+        self.btn_restart.set_sensitive(False)
+        self.btn_toggle.set_sensitive(False)
+        self.status_row.set_subtitle("🟡 正在重启服务...")
+        self.show_toast("正在重启后台服务...")
+
+        def worker():
+            subprocess.run(["systemctl", "--user", "restart", SERVICE_NAME], timeout=8, capture_output=True)
+            return get_service_status()
+
+        def on_done(status, err):
+            self.btn_restart.set_sensitive(True)
+            self.btn_toggle.set_sensitive(True)
+            if err:
+                self.show_toast(f"重启服务失败: {err}")
+                self.update_status_display()
+            else:
+                self.update_status_display(status)
+                self.show_toast("服务已成功重启！")
+
+        self.run_async(worker, on_done)
 
     def on_toggle_service(self, _):
-        status = get_service_status()
-        action = "stop" if status == "active" else "start"
-        subprocess.run(["systemctl", "--user", action, SERVICE_NAME])
-        self.update_status_display()
-        self.show_toast(f"已执行: {action}")
+        self.btn_restart.set_sensitive(False)
+        self.btn_toggle.set_sensitive(False)
+        self.status_row.set_subtitle("🟡 正在切换服务状态...")
+
+        def worker():
+            status = get_service_status()
+            action = "stop" if status == "active" else "start"
+            subprocess.run(["systemctl", "--user", action, SERVICE_NAME], timeout=8, capture_output=True)
+            return get_service_status(), action
+
+        def on_done(res, err):
+            self.btn_restart.set_sensitive(True)
+            self.btn_toggle.set_sensitive(True)
+            if err:
+                self.show_toast(f"服务切换失败: {err}")
+                self.update_status_display()
+            else:
+                new_status, action = res
+                self.update_status_display(new_status)
+                self.show_toast(f"服务已{'启动' if action == 'start' else '停止'}")
+
+        self.run_async(worker, on_done)
 
     def on_save_config(self, _):
         mac = self.mac_entry.get_text().strip().upper()
