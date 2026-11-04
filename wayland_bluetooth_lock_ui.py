@@ -147,8 +147,7 @@ class TrustedEnvCard(Adw.ExpanderRow):
         self.mask_spin.connect("notify::value", self._on_field_changed)
         self.add_row(self.mask_spin)
 
-        self.gw_mac_entry = Adw.EntryRow(title="网关 MAC 地址 (可选)")
-        self.gw_mac_entry.set_subtitle("校验局域网网关硬件指纹，有效防范便携热点冒充伪造")
+        self.gw_mac_entry = Adw.EntryRow(title="网关 MAC 地址 (可选，防热点伪造)")
         self.gw_mac_entry.set_text(gw_mac)
         self.add_row(self.gw_mac_entry)
 
