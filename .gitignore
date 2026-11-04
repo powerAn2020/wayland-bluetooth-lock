@@ -1,0 +1,19 @@
+# 本地私有配置文件（含个人设备信息）
+config.ini
+config.ini.tmp
+*.tmp
+
+# 编译生成产物
+bin/
+*.o
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+*~
+*.swp
+.DS_Store

@@ -1,0 +1,15 @@
+[Unit]
+Description=Wayland Bluetooth Dynamic Lock Daemon (C++ Native)
+After=bluetooth.target graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/wayland-bluetooth-lock %h/.config/wayland-bluetooth-lock/config.ini
+Restart=on-failure
+RestartSec=5s
+MemoryHigh=10M
+MemoryMax=20M
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,17 @@
+[bluetooth]
+# 目标蓝牙设备的 MAC 地址（可通过图形界面 wayland-bluetooth-lock-config 快捷选择绑定）
+target_mac = 00:00:00:00:00:00
+# 离席判定超时时间（秒，建议 20~35）
+away_timeout_seconds = 25
+# 锁屏前预警提示时间（秒，建议 3~5）
+pre_lock_warning_seconds = 5
+
+[policy]
+# 蓝牙绝对最高优先级（离席即锁，不因键鼠活动推迟锁屏）
+bluetooth_priority_lock = true
+# 观影/会议防打扰（默认 false：严格安防，离开时即使播放视频也按期锁屏）
+respect_inhibit = false
+
+[advanced]
+# 解锁后初次检测等待期（秒，用于判定是否进入手动解锁豁免态）
+unlock_grace_period_seconds = 6

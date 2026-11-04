@@ -1,0 +1,21 @@
+.dynamic-lock-title {
+    font-weight: bold;
+    font-size: 1.1em;
+}
+
+.dynamic-lock-dim {
+    opacity: 0.75;
+    font-size: 0.9em;
+}
+
+.dynamic-lock-green {
+    color: #33d17a;
+}
+
+.dynamic-lock-yellow {
+    color: #f6d32d;
+}
+
+.dynamic-lock-red {
+    color: #e01b24;
+}
