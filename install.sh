@@ -37,15 +37,13 @@ fi
 
 echo "[4/6] 注册桌面启动图标与多尺寸应用图标..."
 mkdir -p "$DESKTOP_DIR"
-rm -f "$DESKTOP_DIR/wayland-bluetooth-lock.desktop"
-cp "$PROJECT_DIR/com.zorin.WaylandBluetoothLockConfig.desktop" "$DESKTOP_DIR/"
+rm -f "$DESKTOP_DIR/com.zorin.WaylandBluetoothLockConfig.desktop"
+cp "$PROJECT_DIR/wayland-bluetooth-lock.desktop" "$DESKTOP_DIR/"
 
 ICON_DIR="$HOME/.local/share/icons/hicolor"
 mkdir -p "$ICON_DIR/scalable/apps" "$ICON_DIR/symbolic/apps"
 cp "$PROJECT_DIR/icons/wayland-bluetooth-lock.svg" "$ICON_DIR/scalable/apps/wayland-bluetooth-lock.svg"
-cp "$PROJECT_DIR/icons/wayland-bluetooth-lock.svg" "$ICON_DIR/scalable/apps/com.zorin.WaylandBluetoothLockConfig.svg"
 cp "$PROJECT_DIR/icons/wayland-bluetooth-lock-symbolic.svg" "$ICON_DIR/symbolic/apps/wayland-bluetooth-lock-symbolic.svg"
-cp "$PROJECT_DIR/icons/wayland-bluetooth-lock-symbolic.svg" "$ICON_DIR/symbolic/apps/com.zorin.WaylandBluetoothLockConfig-symbolic.svg"
 
 # 自动渲染多尺寸光栅 PNG 图标，确保 GNOME Shell / 任务栏菜单即刻识别
 python3 -c "
@@ -63,7 +61,6 @@ for sz in [16, 24, 32, 48, 64, 128, 256, 512]:
     ctx.scale(sz / 128.0, sz / 128.0)
     handle.render_cairo(ctx)
     surf.write_to_png(os.path.join(dir_p, 'wayland-bluetooth-lock.png'))
-    surf.write_to_png(os.path.join(dir_p, 'com.zorin.WaylandBluetoothLockConfig.png'))
 " 2>/dev/null || true
 
 if which gtk-update-icon-cache >/dev/null 2>&1; then

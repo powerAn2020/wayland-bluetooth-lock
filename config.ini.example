@@ -1,5 +1,5 @@
 [bluetooth]
-# 目标蓝牙设备的 MAC 地址（可通过图形界面 wayland-bluetooth-lock-config 快捷选择绑定）
+# 目标蓝牙设备的 MAC 地址（支持单设备或多设备逗号分隔，可通过图形界面 wayland-bluetooth-lock-config 快捷选择绑定）
 target_mac = 00:00:00:00:00:00
 # 离席判定超时时间（秒，建议 20~35）
 away_timeout_seconds = 25

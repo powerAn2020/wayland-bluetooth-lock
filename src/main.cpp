@@ -32,6 +32,7 @@ const char* state_to_string(DaemonState s) {
 
 struct Config {
     std::string target_mac = "";
+    std::vector<std::string> target_macs;
     int away_timeout_sec = 25;
     int pre_lock_warning_sec = 5;
     bool bluetooth_priority_lock = true;
@@ -241,7 +242,7 @@ private:
     std::chrono::steady_clock::time_point m_last_seen_time;
     std::chrono::steady_clock::time_point m_unlock_time;
     bool m_is_discovering = false;
-    std::string m_target_path_suffix;
+    std::vector<std::string> m_target_path_suffixes;
 
     void register_dbus_server() {
         GError* error = nullptr;
@@ -311,35 +312,60 @@ private:
 
     void query_device_name() {
         if (!m_system_bus) return;
-        std::string dev_path = "/org/bluez/hci0/" + m_target_path_suffix;
-        GError* error = nullptr;
-        GVariant* res = g_dbus_connection_call_sync(
-            m_system_bus,
-            "org.bluez",
-            dev_path.c_str(),
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            g_variant_new("(ss)", "org.bluez.Device1", "Alias"),
-            G_VARIANT_TYPE("(v)"),
-            G_DBUS_CALL_FLAGS_NONE,
-            500,
-            nullptr,
-            &error
-        );
+        if (m_target_path_suffixes.empty() || (m_target_path_suffixes.size() == 1 && m_target_path_suffixes[0] == "dev_NONE")) {
+            m_device_name = "未配置目标设备";
+            return;
+        }
 
-        if (res) {
-            GVariant* val = nullptr;
-            g_variant_get(res, "(v)", &val);
-            const gchar* name = g_variant_get_string(val, nullptr);
-            if (name && strlen(name) > 0) {
-                m_device_name = name;
-                std::cout << "[BLUETOOTH] Target device name: " << m_device_name << std::endl;
+        std::string all_names = "";
+        for (const auto& suffix : m_target_path_suffixes) {
+            std::string dev_path = "/org/bluez/hci0/" + suffix;
+            GError* error = nullptr;
+            GVariant* res = g_dbus_connection_call_sync(
+                m_system_bus,
+                "org.bluez",
+                dev_path.c_str(),
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                g_variant_new("(ss)", "org.bluez.Device1", "Alias"),
+                G_VARIANT_TYPE("(v)"),
+                G_DBUS_CALL_FLAGS_NONE,
+                500,
+                nullptr,
+                &error
+            );
+
+            std::string single_name = "";
+            if (res) {
+                GVariant* val = nullptr;
+                g_variant_get(res, "(v)", &val);
+                const gchar* name = g_variant_get_string(val, nullptr);
+                if (name && strlen(name) > 0) {
+                    single_name = name;
+                }
+                g_variant_unref(val);
+                g_variant_unref(res);
+            } else {
+                if (error) g_clear_error(&error);
             }
-            g_variant_unref(val);
-            g_variant_unref(res);
-        } else {
-            if (error) g_clear_error(&error);
-            m_device_name = m_config.target_mac;
+
+            if (single_name.empty()) {
+                if (suffix.rfind("dev_", 0) == 0) {
+                    std::string mac = suffix.substr(4);
+                    std::replace(mac.begin(), mac.end(), '_', ':');
+                    single_name = mac;
+                } else {
+                    single_name = suffix;
+                }
+            }
+
+            if (!all_names.empty()) all_names += ", ";
+            all_names += single_name;
+        }
+
+        if (!all_names.empty()) {
+            m_device_name = all_names;
+            std::cout << "[BLUETOOTH] Target device(s): " << m_device_name << std::endl;
         }
     }
 
@@ -387,15 +413,38 @@ private:
         }
         g_key_file_free(keyfile);
 
-        // 格式化目标 MAC 后缀，例如 AA:BB:CC:DD:EE:FF -> dev_AA_BB_CC_DD_EE_FF
-        if (m_config.target_mac.empty() || m_config.target_mac == "00:00:00:00:00:00") {
-            std::cout << "[CONFIG] Notice: No target_mac configured yet. Please configure via GUI or config.ini." << std::endl;
-            m_target_path_suffix = "dev_NONE";
-        } else {
-            std::string formatted_mac = m_config.target_mac;
+        // 格式化目标 MAC 列表，例如 AA:BB:CC:DD:EE:FF -> dev_AA_BB_CC_DD_EE_FF
+        m_config.target_macs.clear();
+        m_target_path_suffixes.clear();
+
+        std::string raw = m_config.target_mac;
+        std::string cur = "";
+        for (char c : raw) {
+            if (c == ',' || c == ';' || isspace(c)) {
+                if (!cur.empty()) {
+                    if (cur != "00:00:00:00:00:00") {
+                        m_config.target_macs.push_back(cur);
+                    }
+                    cur.clear();
+                }
+            } else {
+                cur += toupper(c);
+            }
+        }
+        if (!cur.empty() && cur != "00:00:00:00:00:00") {
+            m_config.target_macs.push_back(cur);
+        }
+
+        for (const auto& mac : m_config.target_macs) {
+            std::string formatted_mac = mac;
             std::replace(formatted_mac.begin(), formatted_mac.end(), ':', '_');
             for (auto& c : formatted_mac) c = toupper(c);
-            m_target_path_suffix = "dev_" + formatted_mac;
+            m_target_path_suffixes.push_back("dev_" + formatted_mac);
+        }
+
+        if (m_target_path_suffixes.empty()) {
+            std::cout << "[CONFIG] Notice: No target_mac configured yet. Please configure via GUI or config.ini." << std::endl;
+            m_target_path_suffixes.push_back("dev_NONE");
         }
     }
 
@@ -606,7 +655,15 @@ private:
         if (!object_path) return;
         std::string path_str(object_path);
 
-        if (path_str.find(m_target_path_suffix) != std::string::npos) {
+        bool matched = false;
+        for (const auto& suffix : m_target_path_suffixes) {
+            if (path_str.find(suffix) != std::string::npos) {
+                matched = true;
+                break;
+            }
+        }
+
+        if (matched) {
             m_last_seen_time = std::chrono::steady_clock::now();
 
             int16_t rssi = 0;

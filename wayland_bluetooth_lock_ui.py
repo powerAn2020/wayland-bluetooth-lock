@@ -233,19 +233,22 @@ class LogViewerWindow(Adw.Window):
 
 
 class DeviceItem(GObject.Object):
-    def __init__(self, name: str, mac: str, paired: bool = True):
+    def __init__(self, name: str, mac: str, paired: bool = True, invisible: bool = False):
         super().__init__()
         self.name = name
         self.mac = mac
         self.paired = paired
+        self.invisible = invisible
 
 
-def get_bluetooth_devices(include_unpaired=False, current_mac=None):
+def get_bluetooth_devices(include_unpaired=False, include_invisible=False, current_macs=None):
     """
     智能获取蓝牙设备列表：
-    1. 默认仅列出系统中已配对 (Paired) 的设备，杜绝周围大量匿名 BLE 信标刷屏；
-    2. 自动过滤掉名字就是 MAC 地址的匿名未配对设备（如 C3-51-8D-8B-FD-59）；
-    3. 确保当前已配置的 MAC 始终包含在列表中。
+    1. 默认优先列出系统中已配对 (Paired) 的设备；
+    2. 开启“未配对的设备”后，扫描未配对的可见广播设备；
+    3. 开启“不可见的设备”后，包含未广播名称的匿名信标与纯 MAC 广播设备；
+    4. 确保当前已配置的目标 MAC 始终包含在列表中；
+    5. 严格排序：已配对设备排在最前，其次是普通未配对设备，最后是不可见信标。
     """
     devices = []
     seen_macs = set()
@@ -259,11 +262,11 @@ def get_bluetooth_devices(include_unpaired=False, current_mac=None):
                 mac = parts[1].upper()
                 name = parts[2].strip()
                 seen_macs.add(mac)
-                devices.append(DeviceItem(name=name, mac=mac, paired=True))
+                devices.append(DeviceItem(name=name, mac=mac, paired=True, invisible=False))
     except Exception as e:
         print(f"Warning: Failed to fetch paired devices: {e}")
 
-    # 2. 如果用户主动开启了“显示未配对设备”，才查询其余设备并过滤纯 MAC 匿名信标
+    # 2. 如果用户主动开启了“未配对的设备”，扫描其余设备
     if include_unpaired:
         try:
             res_all = subprocess.run(["bluetoothctl", "devices"], capture_output=True, text=True, timeout=2)
@@ -272,18 +275,30 @@ def get_bluetooth_devices(include_unpaired=False, current_mac=None):
                 if len(parts) >= 3 and parts[0] == "Device":
                     mac = parts[1].upper()
                     name = parts[2].strip()
+                    if mac in seen_macs:
+                        continue
                     # 过滤纯 MAC 地址命名的临时广播设备（形如 C3-51-8D-8B-FD-59）
                     is_mac_name = name.replace('-', ':').upper() == mac
-                    if mac not in seen_macs and not is_mac_name:
+                    if is_mac_name:
+                        if include_invisible:
+                            seen_macs.add(mac)
+                            devices.append(DeviceItem(name=f"匿名设备 ({mac})", mac=mac, paired=False, invisible=True))
+                    else:
                         seen_macs.add(mac)
-                        devices.append(DeviceItem(name=name, mac=mac, paired=False))
+                        devices.append(DeviceItem(name=name, mac=mac, paired=False, invisible=False))
         except Exception as e:
             print(f"Warning: Failed to fetch all devices: {e}")
 
     # 3. 兜底保障：若当前配置的 MAC 不在已配对列表中，确保将其补充进来
-    if current_mac and current_mac.upper() not in seen_macs:
-        devices.insert(0, DeviceItem(name=f"已配置设备 ({current_mac})", mac=current_mac.upper(), paired=True))
+    if current_macs:
+        for cm in current_macs:
+            cm_clean = cm.strip().upper()
+            if cm_clean and cm_clean != "00:00:00:00:00:00" and cm_clean not in seen_macs:
+                seen_macs.add(cm_clean)
+                devices.append(DeviceItem(name=f"已配置设备 ({cm_clean})", mac=cm_clean, paired=True, invisible=False))
 
+    # 4. 排序：已配对设备排最前，其次未配对可见设备，最后不可见设备
+    devices.sort(key=lambda d: (not d.paired, d.invisible, d.name.lower()))
     return devices
 
 
@@ -338,97 +353,50 @@ class MainWindow(Adw.PreferencesWindow):
         # 2. 目标设备选择
         device_group = Adw.PreferencesGroup(title="目标蓝牙设备", description="离席判定绑定的手机、手环等设备")
 
-        self.cur_target = self.config.get("bluetooth", "target_mac", fallback="").upper()
-        if self.cur_target == "00:00:00:00:00:00":
-            self.cur_target = ""
-        self.device_store = Gio.ListStore.new(DeviceItem)
+        # 解析当前配置的所有目标 MAC（支持多选）
+        raw_target = self.config.get("bluetooth", "target_mac", fallback="").strip()
+        self.selected_macs = set()
+        for part in raw_target.replace(';', ',').split(','):
+            p = part.strip().upper()
+            if p and p != "00:00:00:00:00:00":
+                self.selected_macs.add(p)
 
-        self.device_combo = Adw.ComboRow(title="选择目标设备")
-        self.device_combo.set_model(self.device_store)
+        self.device_rows = []
+        self.updating_mac_entry = False
 
-        # 设置行内显示工厂（仅显示清晰的设备名称，不拥挤）
-        row_factory = Gtk.SignalListItemFactory()
-        def setup_row(f, item):
-            label = Gtk.Label(xalign=1)
-            label.set_ellipsize(3) # PANGO_ELLIPSIZE_END
-            item.set_child(label)
-        def bind_row(f, item):
-            obj = item.get_item()
-            if obj:
-                item.get_child().set_text(obj.name)
-        row_factory.connect("setup", setup_row)
-        row_factory.connect("bind", bind_row)
-        self.device_combo.set_factory(row_factory)
+        # 2.1 未配对的设备 (移动到选择目标设备上方)
+        self.unpaired_switch = Adw.SwitchRow(title="未配对的设备")
+        self.unpaired_switch.set_subtitle("开启后可扫描周围未在系统中配对的广播设备（默认仅显示已配对设备）")
+        self.unpaired_switch.set_active(False)
+        self.unpaired_switch.connect("notify::active", self.on_unpaired_switch_changed)
+        device_group.add(self.unpaired_switch)
 
-        # 设置下拉弹出列表工厂（双行设计：第1行设备名称+配对徽标，第2行完整MAC地址）
-        list_factory = Gtk.SignalListItemFactory()
-        def setup_list(f, item):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            box.set_margin_top(6)
-            box.set_margin_bottom(6)
-            box.set_margin_start(10)
-            box.set_margin_end(10)
+        # 2.2 不可见的设备 (可选开关，默认关闭，未配对开启时生效)
+        self.invisible_switch = Adw.SwitchRow(title="不可见的设备")
+        self.invisible_switch.set_subtitle("包含未广播名称的匿名信标与仅以 MAC 命名的广播设备")
+        self.invisible_switch.set_active(False)
+        self.invisible_switch.set_sensitive(False)
+        self.invisible_switch.connect("notify::active", self.on_invisible_switch_changed)
+        device_group.add(self.invisible_switch)
 
-            top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            name_label = Gtk.Label(xalign=0)
-            name_label.set_hexpand(True)
-            name_label.add_css_class("heading")
+        # 2.3 选择目标设备 (已配对设备优先显示，支持多选)
+        self.device_expander = Adw.ExpanderRow(title="选择目标设备")
+        self.device_expander.set_subtitle("点击展开选择需绑定的蓝牙设备")
+        device_group.add(self.device_expander)
 
-            badge = Gtk.Label(label="已配对")
-            badge.add_css_class("caption")
-            badge.add_css_class("dim-label")
-
-            top_box.append(name_label)
-            top_box.append(badge)
-
-            mac_label = Gtk.Label(xalign=0)
-            mac_label.add_css_class("caption")
-            mac_label.add_css_class("dim-label")
-
-            box.append(top_box)
-            box.append(mac_label)
-            item.set_child(box)
-
-        def bind_list(f, item):
-            obj = item.get_item()
-            if not obj:
-                return
-            box = item.get_child()
-            top_box = box.get_first_child()
-            name_label = top_box.get_first_child()
-            badge = name_label.get_next_sibling()
-            mac_label = top_box.get_next_sibling()
-
-            name_label.set_text(obj.name)
-            mac_label.set_text(f"MAC: {obj.mac}")
-            badge.set_visible(obj.paired)
-
-        list_factory.connect("setup", setup_list)
-        list_factory.connect("bind", bind_list)
-        self.device_combo.set_list_factory(list_factory)
-
-        self.device_combo.connect("notify::selected", self.on_device_combo_changed)
-        device_group.add(self.device_combo)
-
-        # 手动输入 MAC 兜底
+        # 2.4 手动输入/展示选中的 MAC 地址
         self.mac_entry = Adw.EntryRow(title="目标设备 MAC 地址")
-        self.mac_entry.set_text(self.cur_target)
+        self.mac_entry.set_text(", ".join(sorted(self.selected_macs)))
         self.mac_entry.connect("changed", self.on_mac_entry_changed)
         device_group.add(self.mac_entry)
 
-        # 刷新与扫描辅助行
+        # 2.5 刷新设备列表
         refresh_row = Adw.ActionRow(title="刷新设备列表", subtitle="重新检测系统蓝牙已配对与在线设备")
         btn_refresh = Gtk.Button(label="立即刷新")
         btn_refresh.set_valign(Gtk.Align.CENTER)
         btn_refresh.connect("clicked", self.on_refresh_devices_clicked)
         refresh_row.add_suffix(btn_refresh)
         device_group.add(refresh_row)
-
-        self.unpaired_switch = Adw.SwitchRow(title="包含未配对的可见设备")
-        self.unpaired_switch.set_subtitle("开启后可扫描周围未在系统中配对的广播设备（默认仅显示已配对设备）")
-        self.unpaired_switch.set_active(False)
-        self.unpaired_switch.connect("notify::active", self.on_unpaired_switch_changed)
-        device_group.add(self.unpaired_switch)
 
         page.add(device_group)
 
@@ -527,28 +495,105 @@ class MainWindow(Adw.PreferencesWindow):
         t.start()
 
     def apply_devices_store(self, devices):
-        self.device_store.remove_all()
-        selected_idx = 0
-        for i, dev in enumerate(devices):
-            self.device_store.append(dev)
-            if dev.mac.upper() == self.cur_target.upper():
-                selected_idx = i
+        for row in self.device_rows:
+            self.device_expander.remove(row)
+        self.device_rows.clear()
 
-        self.device_combo.set_selected(selected_idx)
-        self.update_combo_subtitle(selected_idx)
+        if not devices:
+            empty_row = Adw.ActionRow(title="未发现可用蓝牙设备", subtitle="请确认系统蓝牙已开启或点击上方刷新")
+            self.device_expander.add_row(empty_row)
+            self.device_rows.append(empty_row)
+            self.update_selection_display(from_check=False)
+            return
+
+        for dev in devices:
+            row = Adw.ActionRow()
+            row.set_title(dev.name)
+            row.set_subtitle(f"MAC: {dev.mac}")
+
+            suffix_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            suffix_box.set_valign(Gtk.Align.CENTER)
+
+            if dev.paired:
+                badge = Gtk.Label(label="已配对")
+                badge.add_css_class("caption")
+                badge.add_css_class("dim-label")
+                suffix_box.append(badge)
+            elif dev.invisible:
+                badge = Gtk.Label(label="不可见信标")
+                badge.add_css_class("caption")
+                badge.add_css_class("dim-label")
+                suffix_box.append(badge)
+
+            chk = Gtk.CheckButton()
+            chk.set_active(dev.mac.upper() in self.selected_macs)
+            chk.connect("toggled", self.on_device_chk_toggled, dev.mac.upper())
+            row.check_button = chk
+            row.device_mac = dev.mac.upper()
+            row.device_name = dev.name
+
+            suffix_box.append(chk)
+            row.add_suffix(suffix_box)
+            row.set_activatable_widget(chk)
+
+            self.device_expander.add_row(row)
+            self.device_rows.append(row)
+
+        self.update_selection_display(from_check=False)
+
+    def on_device_chk_toggled(self, chk, mac):
+        if chk.get_active():
+            self.selected_macs.add(mac)
+        else:
+            self.selected_macs.discard(mac)
+        self.update_selection_display(from_check=True)
+
+    def update_selection_display(self, from_check=False):
+        n = len(self.selected_macs)
+        if n == 0:
+            self.device_expander.set_subtitle("未选择设备（离席锁定将处于未就绪状态）")
+        else:
+            chosen_names = []
+            for r in self.device_rows:
+                if hasattr(r, 'device_mac') and r.device_mac in self.selected_macs:
+                    chosen_names.append(r.device_name)
+            if chosen_names:
+                summary = ", ".join(chosen_names[:2]) + (" 等" if len(chosen_names) > 2 else "")
+                self.device_expander.set_subtitle(f"已选择 {n} 个设备: {summary}")
+            else:
+                self.device_expander.set_subtitle(f"已选择 {n} 个设备: {', '.join(sorted(self.selected_macs)[:2])}")
+
+        if from_check:
+            self.updating_mac_entry = True
+            self.mac_entry.set_text(", ".join(sorted(self.selected_macs)))
+            self.updating_mac_entry = False
+        else:
+            for r in self.device_rows:
+                if hasattr(r, 'check_button') and hasattr(r, 'device_mac'):
+                    r.check_button.set_active(r.device_mac in self.selected_macs)
 
     def refresh_devices_store(self, async_mode=False, on_done_cb=None):
-        """重新拉取设备并刷新下拉菜单列表"""
+        """重新拉取设备并刷新展开列表"""
         include_unpaired = self.unpaired_switch.get_active()
+        include_invisible = self.invisible_switch.get_active() if include_unpaired else False
+
         if not async_mode:
-            devices = get_bluetooth_devices(include_unpaired=include_unpaired, current_mac=self.cur_target)
+            devices = get_bluetooth_devices(
+                include_unpaired=include_unpaired,
+                include_invisible=include_invisible,
+                current_macs=self.selected_macs
+            )
             self.apply_devices_store(devices)
             if on_done_cb:
                 on_done_cb()
             return
 
         def worker():
-            return get_bluetooth_devices(include_unpaired=include_unpaired, current_mac=self.cur_target)
+            return get_bluetooth_devices(
+                include_unpaired=include_unpaired,
+                include_invisible=include_invisible,
+                current_macs=self.selected_macs
+            )
 
         def on_done(devices, err):
             if not err and devices is not None:
@@ -558,26 +603,17 @@ class MainWindow(Adw.PreferencesWindow):
 
         self.run_async(worker, on_done)
 
-    def update_combo_subtitle(self, idx):
-        if idx < self.device_store.get_n_items():
-            item = self.device_store.get_item(idx)
-            if item:
-                self.device_combo.set_subtitle(f"MAC: {item.mac}")
-
-    def on_device_combo_changed(self, combo, _):
-        idx = combo.get_selected()
-        if idx < self.device_store.get_n_items():
-            item = self.device_store.get_item(idx)
-            if item:
-                self.cur_target = item.mac
-                self.mac_entry.set_text(item.mac)
-                self.device_combo.set_subtitle(f"MAC: {item.mac}")
-
     def on_mac_entry_changed(self, entry):
-        text = entry.get_text().strip().upper()
-        if text:
-            self.cur_target = text
-            self.device_combo.set_subtitle(f"MAC: {text}")
+        if self.updating_mac_entry:
+            return
+        text = entry.get_text().strip()
+        new_set = set()
+        for part in text.replace(';', ',').split(','):
+            p = part.strip().upper()
+            if p and p != "00:00:00:00:00:00":
+                new_set.add(p)
+        self.selected_macs = new_set
+        self.update_selection_display(from_check=False)
 
     def on_refresh_devices_clicked(self, btn):
         btn.set_sensitive(False)
@@ -588,6 +624,13 @@ class MainWindow(Adw.PreferencesWindow):
         self.refresh_devices_store(async_mode=True, on_done_cb=on_done)
 
     def on_unpaired_switch_changed(self, switch, _):
+        is_active = switch.get_active()
+        self.invisible_switch.set_sensitive(is_active)
+        if not is_active and self.invisible_switch.get_active():
+            self.invisible_switch.set_active(False)
+        self.refresh_devices_store(async_mode=True)
+
+    def on_invisible_switch_changed(self, switch, _):
         self.refresh_devices_store(async_mode=True)
 
     def update_status_display(self, status=None):
@@ -720,8 +763,7 @@ class MainWindow(Adw.PreferencesWindow):
 class Application(Adw.Application):
     def __init__(self):
         super().__init__(
-            application_id="com.zorin.WaylandBluetoothLockConfig",
-            flags=Gio.ApplicationFlags.FLAGS_NONE
+            flags=Gio.ApplicationFlags.NON_UNIQUE
         )
 
     def do_activate(self):
@@ -730,7 +772,7 @@ class Application(Adw.Application):
 
 
 def main():
-    GLib.set_prgname("com.zorin.WaylandBluetoothLockConfig")
+    GLib.set_prgname("wayland-bluetooth-lock")
     GLib.set_application_name("蓝牙动态锁设置")
     app = Application()
     return app.run(sys.argv)
