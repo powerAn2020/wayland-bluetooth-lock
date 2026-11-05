@@ -623,6 +623,10 @@ private:
                 std::cout << "[SIGNAL] Device beacon reconnected! Manual override ended, restoring protection." << std::endl;
                 send_notification("人走锁定已恢复", "检测到您的手机已归位，已重新启动自动离开锁定保护。", 3000);
                 transition_to(DaemonState::PROTECTED, "Device returned from manual override");
+            } else if (m_state == DaemonState::LOCKED_AWAY && !check_screen_locked()) {
+                std::cout << "[SIGNAL] Device beacon detected after screen unlock! Restoring protection." << std::endl;
+                m_unlock_time = std::chrono::steady_clock::time_point{};
+                transition_to(DaemonState::PROTECTED, "Device detected after unlock");
             }
         }
     }
@@ -631,6 +635,7 @@ private:
         std::cout << "[SESSION] ScreenSaver ActiveChanged: " << (is_active ? "LOCKED" : "UNLOCKED") << std::endl;
 
         if (is_active) {
+            m_unlock_time = std::chrono::steady_clock::time_point{};
             transition_to(DaemonState::LOCKED_AWAY, "Screen locked by user or system");
         } else {
             if (!m_enabled) {
@@ -647,14 +652,19 @@ private:
             if (elapsed < m_config.away_timeout_sec) {
                 transition_to(DaemonState::PROTECTED, "Unlocked and phone was recently seen");
             } else {
-                std::cout << "[SESSION] Screen unlocked while phone is absent. Starting " 
-                          << m_config.unlock_grace_period_sec << "s grace check..." << std::endl;
+                std::cout << "[SESSION] Screen unlocked. Waiting up to " 
+                          << m_config.unlock_grace_period_sec << "s for phone beacon..." << std::endl;
             }
         }
     }
 
     gboolean on_timer_tick() {
-        if (!m_enabled || m_state == DaemonState::LOCKED_AWAY || m_state == DaemonState::PAUSED) {
+        if (!m_enabled || m_state == DaemonState::PAUSED) {
+            return G_SOURCE_CONTINUE;
+        }
+
+        // 仅在屏幕真正锁定且无待处理的开屏缓冲判定时跳过
+        if (m_state == DaemonState::LOCKED_AWAY && m_unlock_time.time_since_epoch().count() == 0) {
             return G_SOURCE_CONTINUE;
         }
 
@@ -665,10 +675,22 @@ private:
         if (m_unlock_time.time_since_epoch().count() > 0) {
             auto elapsed_unlock = std::chrono::duration_cast<std::chrono::seconds>(now - m_unlock_time).count();
             if (elapsed_unlock >= m_config.unlock_grace_period_sec) {
-                m_unlock_time = std::chrono::steady_clock::time_point{}; // 重置
+                m_unlock_time = std::chrono::steady_clock::time_point{}; // 重置冷却时间戳
                 if (elapsed_seen >= m_config.away_timeout_sec) {
                     transition_to(DaemonState::MANUAL_OVERRIDE, 
                         "User manually unlocked without phone in range; entering override exemption");
+                    return G_SOURCE_CONTINUE;
+                } else {
+                    transition_to(DaemonState::PROTECTED, 
+                        "Phone confirmed present during grace period");
+                }
+            } else {
+                // 还在开屏探测缓冲期内，若已捕获到手机信号，提前进入保护态
+                if (elapsed_seen < m_config.away_timeout_sec) {
+                    m_unlock_time = std::chrono::steady_clock::time_point{};
+                    transition_to(DaemonState::PROTECTED, 
+                        "Phone detected during unlock grace period");
+                } else {
                     return G_SOURCE_CONTINUE;
                 }
             }
