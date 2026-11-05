@@ -9,17 +9,227 @@ import sys
 import threading
 import configparser
 import subprocess
+from datetime import datetime
 import gi
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gtk, Adw, Gio, GLib, GObject
+from gi.repository import Gtk, Adw, Gio, GLib, GObject, Gdk
 
 
 CONFIG_DIR = os.path.expanduser("~/.config/wayland-bluetooth-lock")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.ini")
 DEV_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.ini")
+LOG_CLEARED_MARKER = os.path.join(CONFIG_DIR, ".last_cleared_log")
 SERVICE_NAME = "wayland-bluetooth-lock.service"
+
+
+def get_last_cleared_timestamp():
+    """获取上次清理日志时记录的截断时间戳"""
+    if os.path.exists(LOG_CLEARED_MARKER):
+        try:
+            with open(LOG_CLEARED_MARKER, "r", encoding="utf-8") as f:
+                ts = f.read().strip()
+                if ts:
+                    return ts
+        except Exception:
+            pass
+    return None
+
+
+def set_last_cleared_timestamp(clear=True):
+    """设置或清除日志清理时间戳标记（纯用户态零提权方案）"""
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    if clear:
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(LOG_CLEARED_MARKER, "w", encoding="utf-8") as f:
+            f.write(now_str)
+        return now_str
+    else:
+        if os.path.exists(LOG_CLEARED_MARKER):
+            try:
+                os.remove(LOG_CLEARED_MARKER)
+            except Exception:
+                pass
+        return None
+
+
+def fetch_service_logs(since=None, lines=500):
+    """从 journalctl 查询守护进程最近运行日志"""
+    cmd = ["journalctl", "--user", "-u", SERVICE_NAME, "-n", str(lines), "--no-pager"]
+    if since:
+        cmd.extend(["--since", since])
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        return res.stdout.strip()
+    except Exception as e:
+        return f"获取日志失败: {e}"
+
+
+class LogViewerWindow(Adw.Window):
+    """专用的系统日志监控与查看器窗口"""
+    def __init__(self, parent):
+        super().__init__()
+        self.set_title("守护进程运行日志")
+        self.set_default_size(780, 560)
+        self.set_transient_for(parent)
+        self.set_modal(False)
+        self.set_icon_name("wayland-bluetooth-lock")
+        self.parent_win = parent
+
+        self.connect("close-request", self.on_close_request)
+
+        # 初始过滤状态：若已有清理标记则默认开启仅显示清理后
+        self.show_only_cleared = bool(get_last_cleared_timestamp())
+
+        # 主纵向容器
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.set_content(main_box)
+
+        # 顶栏
+        header_bar = Adw.HeaderBar()
+        self.window_title = Adw.WindowTitle(
+            title="守护进程运行日志",
+            subtitle=SERVICE_NAME
+        )
+        header_bar.set_title_widget(self.window_title)
+
+        # 顶栏左侧：刷新按钮、过滤切换
+        self.btn_refresh = Gtk.Button(label="刷新")
+        self.btn_refresh.set_tooltip_text("刷新最新日志")
+        self.btn_refresh.connect("clicked", self.on_refresh_clicked)
+        header_bar.pack_start(self.btn_refresh)
+
+        self.btn_filter_toggle = Gtk.ToggleButton(label="仅显示清理后")
+        self.btn_filter_toggle.set_tooltip_text("开启时仅显示最近一次清理之后的日志，关闭则查看全部历史")
+        self.btn_filter_toggle.set_active(self.show_only_cleared)
+        self.btn_filter_toggle.connect("toggled", self.on_filter_toggled)
+        header_bar.pack_start(self.btn_filter_toggle)
+
+        # 顶栏右侧：复制、清空
+        self.btn_copy = Gtk.Button(label="复制日志")
+        self.btn_copy.set_tooltip_text("复制当前显示的日志内容到系统剪贴板")
+        self.btn_copy.connect("clicked", self.on_copy_clicked)
+        header_bar.pack_end(self.btn_copy)
+
+        self.btn_clear = Gtk.Button(label="清空日志")
+        self.btn_clear.set_tooltip_text("标记清空当前日志（可通过切换开关随时查看完整历史）")
+        self.btn_clear.connect("clicked", self.on_clear_clicked)
+        header_bar.pack_end(self.btn_clear)
+
+        main_box.append(header_bar)
+
+        # 滚动日志文本区
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
+
+        self.text_view = Gtk.TextView()
+        self.text_view.set_monospace(True)
+        self.text_view.set_editable(False)
+        self.text_view.set_cursor_visible(False)
+        self.text_view.set_wrap_mode(Gtk.WrapMode.NONE)
+        self.text_view.set_margin_top(10)
+        self.text_view.set_margin_bottom(10)
+        self.text_view.set_margin_start(12)
+        self.text_view.set_margin_end(12)
+        self.text_buffer = self.text_view.get_buffer()
+
+        scrolled.set_child(self.text_view)
+        main_box.append(scrolled)
+
+        # 底栏状态指示
+        status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        status_box.set_margin_start(14)
+        status_box.set_margin_end(14)
+        status_box.set_margin_top(6)
+        status_box.set_margin_bottom(8)
+
+        self.spinner = Gtk.Spinner()
+        self.status_label = Gtk.Label(label="正在读取系统日志...", xalign=0)
+        self.status_label.set_hexpand(True)
+        self.status_label.add_css_class("caption")
+        self.status_label.add_css_class("dim-label")
+
+        status_box.append(self.spinner)
+        status_box.append(self.status_label)
+        main_box.append(status_box)
+
+        # 首次加载
+        self.load_logs_async()
+
+    def on_close_request(self, _):
+        self.parent_win.log_viewer = None
+        return False
+
+    def on_refresh_clicked(self, _):
+        self.load_logs_async()
+
+    def on_filter_toggled(self, btn):
+        self.show_only_cleared = btn.get_active()
+        self.load_logs_async()
+
+    def on_copy_clicked(self, _):
+        start = self.text_buffer.get_start_iter()
+        end = self.text_buffer.get_end_iter()
+        text = self.text_buffer.get_text(start, end, False)
+        if text and text != "（暂无新日志记录）":
+            disp = Gdk.Display.get_default()
+            if disp:
+                disp.get_clipboard().set(text)
+                self.parent_win.show_toast("日志内容已复制到剪贴板")
+
+    def on_clear_clicked(self, _):
+        set_last_cleared_timestamp(clear=True)
+        self.show_only_cleared = True
+        self.btn_filter_toggle.set_active(True)
+        self.load_logs_async()
+        self.parent_win.show_toast("日志已清空（可在顶部关闭筛选随时恢复完整历史）")
+
+    def load_logs_async(self):
+        self.spinner.start()
+        self.spinner.set_visible(True)
+        self.btn_refresh.set_sensitive(False)
+        self.status_label.set_text("正在读取系统日志...")
+
+        since = get_last_cleared_timestamp() if self.show_only_cleared else None
+
+        def worker():
+            return fetch_service_logs(since=since, lines=500), since
+
+        def on_done(res, err):
+            if not self.get_visible():
+                return
+            self.spinner.stop()
+            self.spinner.set_visible(False)
+            self.btn_refresh.set_sensitive(True)
+
+            if err or res is None:
+                self.text_buffer.set_text(f"读取日志失败: {err}")
+                self.status_label.set_text("读取日志出错")
+                return
+
+            log_content, used_since = res
+            if not log_content or log_content == "-- No entries --":
+                self.text_buffer.set_text("（暂无新日志记录）")
+                line_count = 0
+            else:
+                self.text_buffer.set_text(log_content)
+                line_count = len(log_content.splitlines())
+
+            now_str = datetime.now().strftime("%H:%M:%S")
+            if used_since:
+                mode_desc = f"仅显示自 {used_since} 后的日志"
+            else:
+                mode_desc = "显示完整历史日志 (最近 500 条)"
+            self.status_label.set_text(f"共 {line_count} 行 | {mode_desc} | 刷新于 {now_str}")
+
+            # 滚动到底部
+            end_iter = self.text_buffer.get_end_iter()
+            self.text_view.scroll_to_iter(end_iter, 0.0, False, 0.0, 1.0)
+
+        self.parent_win.run_async(worker, on_done)
+
 
 
 class DeviceItem(GObject.Object):
@@ -94,6 +304,7 @@ class MainWindow(Adw.PreferencesWindow):
         super().__init__(application=app, title="蓝牙动态锁设置")
         self.set_default_size(620, 720)
         self.set_icon_name("wayland-bluetooth-lock")
+        self.log_viewer = None
 
         self.config = configparser.ConfigParser()
         self.load_config()
@@ -255,7 +466,27 @@ class MainWindow(Adw.PreferencesWindow):
 
         page.add(policy_group)
 
-        # 4. 保存按钮
+        # 4. 系统运行日志
+        log_group = Adw.PreferencesGroup(title="系统运行日志", description="监控服务实时探测状态与事件记录")
+        self.log_row = Adw.ActionRow(title="运行与探测日志", subtitle="查看实时蓝牙信号探测、离开超时与锁屏触发记录")
+
+        log_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        self.btn_view_logs = Gtk.Button(label="查看日志")
+        self.btn_view_logs.set_valign(Gtk.Align.CENTER)
+        self.btn_view_logs.connect("clicked", self.on_open_logs)
+
+        self.btn_clear_logs = Gtk.Button(label="清理日志")
+        self.btn_clear_logs.set_valign(Gtk.Align.CENTER)
+        self.btn_clear_logs.connect("clicked", self.on_clear_logs)
+
+        log_btn_box.append(self.btn_view_logs)
+        log_btn_box.append(self.btn_clear_logs)
+        self.log_row.add_suffix(log_btn_box)
+        log_group.add(self.log_row)
+        page.add(log_group)
+
+        # 5. 保存按钮
         save_group = Adw.PreferencesGroup()
         save_btn = Gtk.Button(label="保存配置并即时热重载")
         save_btn.add_css_class("suggested-action")
@@ -464,6 +695,22 @@ class MainWindow(Adw.PreferencesWindow):
             pass
 
         self.show_toast("配置已保存！守护进程已自动热重载新参数。")
+
+    def on_open_logs(self, _):
+        if self.log_viewer is not None:
+            self.log_viewer.present()
+            self.log_viewer.load_logs_async()
+        else:
+            self.log_viewer = LogViewerWindow(self)
+            self.log_viewer.present()
+
+    def on_clear_logs(self, _):
+        set_last_cleared_timestamp(clear=True)
+        self.show_toast("运行日志已清理（可在日志窗口随时查看全部历史）")
+        if self.log_viewer is not None and self.log_viewer.get_visible():
+            self.log_viewer.show_only_cleared = True
+            self.log_viewer.btn_filter_toggle.set_active(True)
+            self.log_viewer.load_logs_async()
 
     def show_toast(self, message):
         toast = Adw.Toast(title=message, timeout=3)
