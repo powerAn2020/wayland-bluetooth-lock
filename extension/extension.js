@@ -10,7 +10,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const DynamicLockInterface = `
 <node>
-  <interface name="org.zorin.DynamicLock">
+  <interface name="org.poweran.DynamicLock">
     <property name="State" type="s" access="read"/>
     <property name="TargetMac" type="s" access="read"/>
     <property name="DeviceName" type="s" access="read"/>
@@ -118,8 +118,8 @@ class DynamicLockIndicator extends PanelMenu.Button {
         try {
             this._proxy = new DynamicLockProxy(
                 Gio.DBus.session,
-                'org.zorin.DynamicLock',
-                '/org/zorin/DynamicLock',
+                'org.poweran.DynamicLock',
+                '/org/poweran/DynamicLock',
                 (proxy, error) => {
                     if (error) {
                         console.warn('[DynamicLock] D-Bus proxy init error:', error);
@@ -139,7 +139,7 @@ class DynamicLockIndicator extends PanelMenu.Button {
                 'org.freedesktop.DBus',
                 'NameOwnerChanged',
                 '/org/freedesktop/DBus',
-                'org.zorin.DynamicLock',
+                'org.poweran.DynamicLock',
                 Gio.DBusSignalFlags.NONE,
                 (conn, sender, path, iface, signal, params) => {
                     const [name, oldOwner, newOwner] = params.unpack();

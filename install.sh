@@ -6,7 +6,7 @@ BIN_DIR="$HOME/.local/bin"
 CONFIG_DIR="$HOME/.config/wayland-bluetooth-lock"
 SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 DESKTOP_DIR="$HOME/.local/share/applications"
-EXTENSION_UUID="dynamic-lock@zorin.org"
+EXTENSION_UUID="dynamic-lock@poweran"
 EXTENSION_TARGET_DIR="$HOME/.local/share/gnome-shell/extensions/$EXTENSION_UUID"
 
 echo "=========================================================="
@@ -79,6 +79,11 @@ systemctl --user daemon-reload
 systemctl --user enable --now wayland-bluetooth-lock.service
 
 echo "[6/6] 安装并启用 GNOME Shell 扩展..."
+if which gnome-extensions >/dev/null 2>&1; then
+    gnome-extensions disable "dynamic-lock@zorin.org" 2>/dev/null || true
+fi
+rm -rf "$HOME/.local/share/gnome-shell/extensions/dynamic-lock@zorin.org"
+
 mkdir -p "$EXTENSION_TARGET_DIR"
 cp -r "$PROJECT_DIR/extension/"* "$EXTENSION_TARGET_DIR/"
 if which gnome-extensions >/dev/null 2>&1; then
@@ -93,6 +98,7 @@ echo "=========================================================="
 echo "  - 查看服务状态: systemctl --user status wayland-bluetooth-lock"
 echo "  - 查看实时日志: journalctl --user -u wayland-bluetooth-lock -f"
 echo "  - 打开图形配置: wayland-bluetooth-lock-config"
-echo "  - GNOME 顶栏扩展: dynamic-lock@zorin.org"
+echo "  - GNOME 顶栏扩展: dynamic-lock@poweran"
 echo "    (注: 若顶栏未即刻显示图标，请在 Wayland 下注销重登或 Alt+F2 输入 r 重启 Shell)"
 echo "=========================================================="
+

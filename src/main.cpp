@@ -42,7 +42,7 @@ struct Config {
 
 static const gchar g_dynamic_lock_introspection_xml[] =
     "<node>"
-    "  <interface name='org.zorin.DynamicLock'>"
+    "  <interface name='org.poweran.DynamicLock'>"
     "    <property name='State' type='s' access='read'/>"
     "    <property name='TargetMac' type='s' access='read'/>"
     "    <property name='DeviceName' type='s' access='read'/>"
@@ -262,7 +262,7 @@ private:
 
         m_dbus_reg_id = g_dbus_connection_register_object(
             m_session_bus,
-            "/org/zorin/DynamicLock",
+            "/org/poweran/DynamicLock",
             m_node_info->interfaces[0],
             &vtable,
             this,
@@ -278,7 +278,7 @@ private:
 
         m_name_owner_id = g_bus_own_name_on_connection(
             m_session_bus,
-            "org.zorin.DynamicLock",
+            "org.poweran.DynamicLock",
             G_BUS_NAME_OWNER_FLAGS_NONE,
             nullptr,
             nullptr,
@@ -286,7 +286,7 @@ private:
             nullptr
         );
 
-        std::cout << "[DBUS] Exported org.zorin.DynamicLock on Session Bus." << std::endl;
+        std::cout << "[DBUS] Exported org.poweran.DynamicLock on Session Bus." << std::endl;
     }
 
     void notify_property_changed(const char* prop_name, GVariant* value) {
@@ -302,10 +302,10 @@ private:
         g_dbus_connection_emit_signal(
             m_session_bus,
             nullptr,
-            "/org/zorin/DynamicLock",
+            "/org/poweran/DynamicLock",
             "org.freedesktop.DBus.Properties",
             "PropertiesChanged",
-            g_variant_new("(sa{sv}as)", "org.zorin.DynamicLock", &changed, &invalidated),
+            g_variant_new("(sa{sv}as)", "org.poweran.DynamicLock", &changed, &invalidated),
             nullptr
         );
     }

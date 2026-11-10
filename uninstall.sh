@@ -5,7 +5,7 @@ SERVICE_NAME="wayland-bluetooth-lock.service"
 BIN_DIR="$HOME/.local/bin"
 SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 DESKTOP_DIR="$HOME/.local/share/applications"
-EXTENSION_UUID="dynamic-lock@zorin.org"
+EXTENSION_UUID="dynamic-lock@poweran"
 EXTENSION_TARGET_DIR="$HOME/.local/share/gnome-shell/extensions/$EXTENSION_UUID"
 
 echo "=========================================================="
@@ -21,8 +21,10 @@ systemctl --user daemon-reload
 echo "[2/4] 禁用并删除 GNOME Shell 扩展..."
 if which gnome-extensions >/dev/null 2>&1; then
     gnome-extensions disable "$EXTENSION_UUID" 2>/dev/null || true
+    gnome-extensions disable "dynamic-lock@zorin.org" 2>/dev/null || true
 fi
 rm -rf "$EXTENSION_TARGET_DIR"
+rm -rf "$HOME/.local/share/gnome-shell/extensions/dynamic-lock@zorin.org"
 
 echo "[3/4] 清理可执行程序与桌面/系统图标..."
 rm -f "$BIN_DIR/wayland-bluetooth-lock"

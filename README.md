@@ -108,7 +108,7 @@ sudo apt install -y build-essential libglib2.0-dev pkg-config python3-gi python3
 克隆仓库后，直接运行一键安装脚本：
 
 ```bash
-git clone https://github.com/your-username/wayland-bluetooth-lock.git
+git clone https://github.com/powerAn2020/wayland-bluetooth-lock.git
 cd wayland-bluetooth-lock
 ./install.sh
 ```
@@ -119,7 +119,7 @@ cd wayland-bluetooth-lock
 3. 初始化默认配置文件 `~/.config/wayland-bluetooth-lock/config.ini`；
 4. 注册多尺寸高清应用图标与 `.desktop` 启动器项；
 5. 注册并立即启动 `wayland-bluetooth-lock.service` 用户服务；
-6. 自动安装并启用 GNOME Shell 扩展 `dynamic-lock@zorin.org`。
+6. 自动安装并启用 GNOME Shell 扩展 `dynamic-lock@poweran`。
 
 > [!TIP]
 > 若 GNOME Shell 顶栏未即刻显示托盘图标，在 Wayland 会话下注销并重新登录即可生效。
