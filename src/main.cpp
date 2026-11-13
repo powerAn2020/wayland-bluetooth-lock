@@ -66,6 +66,7 @@ public:
     }
 
     ~BluetoothLockDaemon() {
+        if (m_delayed_discovery_id > 0) g_source_remove(m_delayed_discovery_id);
         stop_discovery();
         if (m_name_owner_id > 0) g_bus_unown_name(m_name_owner_id);
         if (m_dbus_reg_id > 0 && m_session_bus) g_dbus_connection_unregister_object(m_session_bus, m_dbus_reg_id);
@@ -133,8 +134,17 @@ public:
         if (is_locked) {
             transition_to(DaemonState::LOCKED_AWAY, "Initial state: Screen is currently locked");
         } else {
-            transition_to(DaemonState::PROTECTED, "Initial state: Screen is unlocked");
-            start_discovery();
+            m_state = DaemonState::PROTECTED;
+            notify_property_changed("State", g_variant_new_string(state_to_string(m_state)));
+            // 延迟 2 秒开启 BLE 扫描，避开桌面登录瞬间的信号与扩展加载风暴
+            m_delayed_discovery_id = g_timeout_add_seconds(2, [](gpointer data) -> gboolean {
+                auto* self = static_cast<BluetoothLockDaemon*>(data);
+                self->m_delayed_discovery_id = 0;
+                if (self->m_enabled && (self->m_state == DaemonState::PROTECTED || self->m_state == DaemonState::MANUAL_OVERRIDE)) {
+                    self->start_discovery();
+                }
+                return G_SOURCE_REMOVE;
+            }, this);
         }
 
         // 异步查询设备别名
@@ -241,6 +251,9 @@ private:
 
     std::chrono::steady_clock::time_point m_last_seen_time;
     std::chrono::steady_clock::time_point m_unlock_time;
+    std::chrono::steady_clock::time_point m_last_rssi_notify_time;
+    int16_t m_last_notified_rssi = 0;
+    guint m_delayed_discovery_id = 0;
     bool m_is_discovering = false;
     std::vector<std::string> m_target_path_suffixes;
 
@@ -577,6 +590,10 @@ private:
     }
 
     void stop_discovery() {
+        if (m_delayed_discovery_id > 0) {
+            g_source_remove(m_delayed_discovery_id);
+            m_delayed_discovery_id = 0;
+        }
         if (!m_is_discovering || !m_system_bus) return;
         GError* error = nullptr;
         g_dbus_connection_call_sync(
@@ -669,7 +686,14 @@ private:
             int16_t rssi = 0;
             if (g_variant_lookup(changed_props, "RSSI", "n", &rssi)) {
                 m_rssi = rssi;
-                notify_property_changed("Rssi", g_variant_new_int16(rssi));
+                auto now = m_last_seen_time;
+                auto elapsed_rssi = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_rssi_notify_time).count();
+                // 节流保护：至少间隔 1.5 秒，或信号差值 >= 5dBm 且间隔 >= 800ms 才对外广播 D-Bus 信号
+                if (elapsed_rssi >= 1500 || (std::abs(rssi - m_last_notified_rssi) >= 5 && elapsed_rssi >= 800)) {
+                    m_last_rssi_notify_time = now;
+                    m_last_notified_rssi = rssi;
+                    notify_property_changed("Rssi", g_variant_new_int16(rssi));
+                }
             }
 
             if (m_state == DaemonState::PRE_LOCK_WARNING) {

@@ -5,6 +5,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
+ExecStartPre=/bin/sleep 2
 ExecStart=%h/.local/bin/wayland-bluetooth-lock %h/.config/wayland-bluetooth-lock/config.ini
 Restart=on-failure
 RestartSec=5s

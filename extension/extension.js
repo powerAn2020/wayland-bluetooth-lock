@@ -45,6 +45,9 @@ class DynamicLockIndicator extends PanelMenu.Button {
         // 构建菜单结构
         this._buildMenu();
 
+        // 异步空闲防抖队列
+        this._updateIdleId = 0;
+
         // 连接 D-Bus Proxy
         this._proxy = null;
         this._propChangedId = 0;
@@ -126,9 +129,9 @@ class DynamicLockIndicator extends PanelMenu.Button {
                         this._setOfflineUI();
                     } else {
                         this._propChangedId = this._proxy.connect('g-properties-changed', () => {
-                            this._updateUI();
+                            this._queueUpdateUI();
                         });
-                        this._updateUI();
+                        this._queueUpdateUI();
                     }
                 }
             );
@@ -145,7 +148,7 @@ class DynamicLockIndicator extends PanelMenu.Button {
                     const [name, oldOwner, newOwner] = params.unpack();
                     if (newOwner && newOwner.length > 0) {
                         console.log('[DynamicLock] Service connected.');
-                        this._updateUI();
+                        this._queueUpdateUI();
                     } else {
                         console.log('[DynamicLock] Service disconnected.');
                         this._setOfflineUI();
@@ -158,13 +161,38 @@ class DynamicLockIndicator extends PanelMenu.Button {
         }
     }
 
+    _queueUpdateUI() {
+        if (this._updateIdleId) return;
+        this._updateIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._updateIdleId = 0;
+            this._updateUI();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _setTextIfChanged(item, newText) {
+        if (item && item.label && item.label.text !== newText) {
+            item.label.text = newText;
+        }
+    }
+
+    _setIconIfChanged(iconName, opacity) {
+        if (this._icon.icon_name !== iconName) {
+            this._icon.icon_name = iconName;
+        }
+        if (this._icon.opacity !== opacity) {
+            this._icon.opacity = opacity;
+        }
+    }
+
     _setOfflineUI() {
-        this._icon.icon_name = 'security-low-symbolic';
-        this._icon.opacity = 140;
-        this._stateItem.label.text = '⚪ 状态: 后台服务未运行';
-        this._deviceItem.label.text = '📱 设备: --';
-        this._signalItem.label.text = '📶 信号: --';
-        this._switchItem.setToggleState(false);
+        this._setIconIfChanged('security-low-symbolic', 140);
+        this._setTextIfChanged(this._stateItem, '⚪ 状态: 后台服务未运行');
+        this._setTextIfChanged(this._deviceItem, '📱 设备: --');
+        this._setTextIfChanged(this._signalItem, '📶 信号: --');
+        if (this._switchItem.state !== false) {
+            this._switchItem.setToggleState(false);
+        }
     }
 
     _updateUI() {
@@ -180,45 +208,45 @@ class DynamicLockIndicator extends PanelMenu.Button {
         const rssi = this._proxy.Rssi !== undefined ? this._proxy.Rssi : 0;
 
         // 1. 开关状态
-        this._switchItem.setToggleState(enabled);
+        if (this._switchItem.state !== enabled) {
+            this._switchItem.setToggleState(enabled);
+        }
 
         // 2. 设备与信号
-        this._deviceItem.label.text = `📱 设备: ${deviceName}`;
+        this._setTextIfChanged(this._deviceItem, `📱 设备: ${deviceName}`);
         if (rssi !== 0) {
-            this._signalItem.label.text = `📶 信号: ${rssi} dBm (${targetMac})`;
+            this._setTextIfChanged(this._signalItem, `📶 信号: ${rssi} dBm (${targetMac})`);
         } else {
-            this._signalItem.label.text = `📶 目标: ${targetMac}`;
+            this._setTextIfChanged(this._signalItem, `📶 目标: ${targetMac}`);
         }
 
         // 3. 状态与图标映射
         if (!enabled || state === 'PAUSED') {
-            this._icon.icon_name = 'security-low-symbolic';
-            this._icon.opacity = 160;
-            this._stateItem.label.text = '⚪ 状态: 已手动暂停锁定';
+            this._setIconIfChanged('security-low-symbolic', 160);
+            this._setTextIfChanged(this._stateItem, '⚪ 状态: 已手动暂停锁定');
         } else if (state === 'PROTECTED') {
-            this._icon.icon_name = 'security-high-symbolic';
-            this._icon.opacity = 255;
-            this._stateItem.label.text = '🟢 状态: 守护中 (手机在场)';
+            this._setIconIfChanged('security-high-symbolic', 255);
+            this._setTextIfChanged(this._stateItem, '🟢 状态: 守护中 (手机在场)');
         } else if (state === 'MANUAL_OVERRIDE') {
-            this._icon.icon_name = 'security-medium-symbolic';
-            this._icon.opacity = 255;
-            this._stateItem.label.text = '🟡 状态: 手动豁免中 (等待手机重连)';
+            this._setIconIfChanged('security-medium-symbolic', 255);
+            this._setTextIfChanged(this._stateItem, '🟡 状态: 手动豁免中 (等待手机重连)');
         } else if (state === 'PRE_LOCK_WARNING') {
-            this._icon.icon_name = 'security-high-symbolic';
-            this._icon.opacity = 255;
-            this._stateItem.label.text = '🔴 状态: ⚠️ 离席预警中 (即将锁屏)';
+            this._setIconIfChanged('security-high-symbolic', 255);
+            this._setTextIfChanged(this._stateItem, '🔴 状态: ⚠️ 离席预警中 (即将锁屏)');
         } else if (state === 'LOCKED_AWAY') {
-            this._icon.icon_name = 'security-high-symbolic';
-            this._icon.opacity = 255;
-            this._stateItem.label.text = '🔒 状态: 离席已锁定 (休眠中)';
+            this._setIconIfChanged('security-high-symbolic', 255);
+            this._setTextIfChanged(this._stateItem, '🔒 状态: 离席已锁定 (休眠中)');
         } else {
-            this._icon.icon_name = 'security-high-symbolic';
-            this._icon.opacity = 220;
-            this._stateItem.label.text = `● 状态: ${state}`;
+            this._setIconIfChanged('security-high-symbolic', 220);
+            this._setTextIfChanged(this._stateItem, `● 状态: ${state}`);
         }
     }
 
     destroy() {
+        if (this._updateIdleId > 0) {
+            GLib.Source.remove(this._updateIdleId);
+            this._updateIdleId = 0;
+        }
         if (this._nameOwnerChangedId > 0) {
             Gio.DBus.session.signal_unsubscribe(this._nameOwnerChangedId);
             this._nameOwnerChangedId = 0;
