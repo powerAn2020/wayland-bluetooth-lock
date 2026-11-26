@@ -10,8 +10,8 @@ ExecStart=%h/.local/bin/wayland-bluetooth-lock %h/.config/wayland-bluetooth-lock
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=5s
-MemoryHigh=10M
-MemoryMax=20M
+MemoryHigh=64M
+MemoryMax=128M
 
 [Install]
 WantedBy=graphical-session.target

@@ -4,5 +4,5 @@
   "uuid": "dynamic-lock@poweran",
   "shell-version": ["45", "46", "47"],
   "url": "https://github.com/powerAn2020/wayland-bluetooth-lock",
-  "version": 1
+  "version": 2
 }

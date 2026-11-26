@@ -99,14 +99,14 @@ public:
         // 注册 GNOME Shell 扩展使用的 D-Bus 接口
         register_dbus_server();
 
-        // 订阅 BlueZ PropertiesChanged
+        // 仅订阅 BlueZ Device1 属性变化（按信号首参数过滤）
         m_bluez_sub_id = g_dbus_connection_signal_subscribe(
             m_system_bus,
             "org.bluez",
             "org.freedesktop.DBus.Properties",
             "PropertiesChanged",
             nullptr,
-            nullptr,
+            "org.bluez.Device1",
             G_DBUS_SIGNAL_FLAGS_NONE,
             on_bluez_signal_thunk,
             this,
@@ -546,10 +546,10 @@ private:
         GVariantBuilder b;
         g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
         g_variant_builder_add(&b, "{sv}", "Transport", g_variant_new_string("le"));
-        g_variant_builder_add(&b, "{sv}", "DuplicateData", g_variant_new_boolean(TRUE));
+        g_variant_builder_add(&b, "{sv}", "DuplicateData", g_variant_new_boolean(FALSE));
 
         GError* error = nullptr;
-        g_dbus_connection_call_sync(
+        GVariant* result = g_dbus_connection_call_sync(
             m_system_bus,
             "org.bluez",
             "/org/bluez/hci0",
@@ -562,12 +562,13 @@ private:
             nullptr,
             &error
         );
+        if (result) g_variant_unref(result);
         if (error) {
             std::cerr << "[WARN] SetDiscoveryFilter: " << error->message << std::endl;
             g_clear_error(&error);
         }
 
-        g_dbus_connection_call_sync(
+        result = g_dbus_connection_call_sync(
             m_system_bus,
             "org.bluez",
             "/org/bluez/hci0",
@@ -580,6 +581,7 @@ private:
             nullptr,
             &error
         );
+        if (result) g_variant_unref(result);
         if (error) {
             std::cerr << "[WARN] StartDiscovery: " << error->message << std::endl;
             g_clear_error(&error);
@@ -596,7 +598,7 @@ private:
         }
         if (!m_is_discovering || !m_system_bus) return;
         GError* error = nullptr;
-        g_dbus_connection_call_sync(
+        GVariant* result = g_dbus_connection_call_sync(
             m_system_bus,
             "org.bluez",
             "/org/bluez/hci0",
@@ -609,6 +611,7 @@ private:
             nullptr,
             &error
         );
+        if (result) g_variant_unref(result);
         if (error) {
             g_clear_error(&error);
         }
@@ -811,13 +814,15 @@ private:
                                      const gchar*, const gchar*, GVariant* parameters, gpointer user_data) {
         const gchar* iface_name = nullptr;
         GVariant* changed_props = nullptr;
-        g_variant_get(parameters, "(&s@a{sv}*)", &iface_name, &changed_props);
+        GVariant* invalidated_props = nullptr;
+        g_variant_get(parameters, "(&s@a{sv}@as)", &iface_name, &changed_props, &invalidated_props);
 
         if (iface_name && std::string(iface_name) == "org.bluez.Device1") {
             auto* self = static_cast<BluetoothLockDaemon*>(user_data);
             self->on_device_signal(object_path, changed_props);
         }
         if (changed_props) g_variant_unref(changed_props);
+        if (invalidated_props) g_variant_unref(invalidated_props);
     }
 
     static void on_screensaver_active_changed_thunk(GDBusConnection*, const gchar*, const gchar*,
